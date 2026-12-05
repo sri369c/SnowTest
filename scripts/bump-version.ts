@@ -5,8 +5,12 @@
  * `version-owners.ts`.
  *
  *   npm run bump-version                 report what each place says
- *   npm run bump-version 5.3.0           write 5.3.0 into every place
- *   npm run bump-version 5.3.0 --dry-run print the plan, write nothing
+ *   npm run bump-version <version>        write it into every place
+ *   npm run bump-version <version> --dry-run  print the plan, write nothing
+ *
+ * The example is a placeholder on purpose: a real version here would spell out
+ * the manifest's own version in a file that does not own it, which the guard
+ * test reads as a place that needs an entry.
  *
  * It also creates `release_notes/<version>.md` if it is missing, because the
  * guard test will not let the manifest claim a version that has no note.

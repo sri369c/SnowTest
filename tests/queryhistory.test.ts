@@ -143,26 +143,28 @@ describe('timings chart and the hour filter', () => {
     await server?.close();
   });
 
-  it('draws one bucket for every hour in the window', async () => {
+  it('draws today, and says it is today', async () => {
     expect((await sql(server, 'SELECT 1 AS CHART_MARKER')).status).toBe(200);
 
     const html = await page('/');
     expect(buckets(html)).toBe(24);
     expect(html).toContain('Statements per hour');
-    expect(html).toContain('1 in the window');
+    // The head counts today, named as today, and its hour labels carry minutes.
+    expect(html).toContain('1 statement today');
+    expect(html).toMatch(/data-hour-at="[^"]+"[^>]*>\d\d:\d\d</);
+    // The head names the date it shows, and the calendar comes before it.
+    expect(html).toContain('class="selectedday">Today<');
+    expect(html.indexOf('data-open="days-dialog"')).toBeLessThan(html.indexOf('class="selectedday"'));
   });
 
-  it('marks days, not hours, once the window runs past one', async () => {
-    const week = await page('/?window=168');
-    // One candidate per bucket; the browser keeps the ones that start a local day.
-    expect((week.match(/class="daymark"/g) ?? []).length).toBe(168);
-    expect((await page('/?window=24')).includes('class="daymark"')).toBe(false);
-  });
-
-  it('falls back to a day for a window it does not offer', async () => {
-    expect(buckets(await page('/?window=999'))).toBe(24);
-    expect(buckets(await page('/?window=6'))).toBe(6);
-    expect(buckets(await page('/?window=168'))).toBe(168);
+  it('draws a day whatever window the URL asks for', async () => {
+    // The windows are gone from the page, so `window=` changes nothing: every
+    // value draws the 24 hours of the day the chart shows, today by default.
+    for (const window of [1, 3, 6, 24, 168, 720, 999]) {
+      expect(buckets(await page(`/?window=${window}`))).toBe(24);
+    }
+    // Nothing draws a divider for a day on the axis any more.
+    expect((await page('/')).includes('class="daymark"')).toBe(false);
   });
 
   it('narrows the table to the hour that was clicked', async () => {
@@ -170,7 +172,7 @@ describe('timings chart and the hour filter', () => {
     from.setMinutes(0, 0, 0);
     const to = new Date(from.getTime() + 3_600_000);
 
-    const html = await page(`/?window=24&from=${from.toISOString()}&to=${to.toISOString()}`);
+    const html = await page(`/?from=${from.toISOString()}&to=${to.toISOString()}`);
     expect(html).toContain('CHART_MARKER');
     expect(html).toContain('class="chip"');
   });
@@ -193,10 +195,140 @@ describe('timings chart and the hour filter', () => {
     try {
       const html = await (await empty.app.request('/')).text();
       expect(buckets(html)).toBe(0);
-      expect(html).toContain('Nothing in the last 24 hours is timed yet');
+      expect(html).toContain('Nothing is timed for Today yet');
     } finally {
       await empty.close();
     }
+  });
+});
+
+describe('the day picker', () => {
+  let server: SnowtestServer;
+
+  const page = async (path: string): Promise<string> => (await server.app.request(path)).text();
+  const buckets = (html: string): number => (html.match(/class="hit"/g) ?? []).length;
+
+  beforeAll(async () => {
+    server = await createServer({ dataDir: null });
+    // A statement from before this server started, written the way the
+    // interceptor writes one. Days are UTC, so the date is not the host's.
+    await server.engine.queryOnAdmin(
+      `WITH n AS (SELECT nextval('SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY_SEQ') AS v)
+       INSERT INTO SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY
+         (query_id, query_text, database_name, schema_name, query_type, session_id,
+          user_name, role_name, warehouse_name, warehouse_size, execution_status,
+          error_code, error_message, start_time, end_time, total_elapsed_time, rows_produced)
+       SELECT v, 'SELECT 9001 AS DAY_MARKER', 'SNOWTEST', 'PUBLIC', 'SELECT', 1,
+              'T', 'SYSADMIN', 'SNOWTEST_WH', 'XSMALL', 'SUCCESS',
+              NULL, NULL, TIMESTAMP '2026-11-20 10:15:00', TIMESTAMP '2026-11-20 10:15:01',
+              1, 1
+       FROM n`,
+    );
+    // September, so October holds no day at all: the gap the arrows skip over.
+    await server.engine.queryOnAdmin(
+      `WITH n AS (SELECT nextval('SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY_SEQ') AS v)
+       INSERT INTO SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY
+         (query_id, query_text, database_name, schema_name, query_type, session_id,
+          user_name, role_name, warehouse_name, warehouse_size, execution_status,
+          error_code, error_message, start_time, end_time, total_elapsed_time, rows_produced)
+       SELECT v, 'SELECT 9000 AS GAP_MARKER', 'SNOWTEST', 'PUBLIC', 'SELECT', 1,
+              'T', 'SYSADMIN', 'SNOWTEST_WH', 'XSMALL', 'SUCCESS',
+              NULL, NULL, TIMESTAMP '2026-09-30 09:00:00', TIMESTAMP '2026-09-30 09:00:01',
+              1, 1
+       FROM n`,
+    );
+    await sql(server, 'SELECT 2 AS NOW_MARKER');
+  });
+  afterAll(async () => {
+    await server?.close();
+  });
+
+  it('keeps the calendar in a dialog behind the last window link', async () => {
+    const html = await page('/');
+    // The icon is the control, the dialog is what it opens: no second copy of
+    // the grid is rendered beside it.
+    expect(html).toContain('data-open="days-dialog"');
+    expect(html).toContain('id="days-dialog"');
+    expect(html).toContain('aria-labelledby="days-title"');
+    expect((html.match(/class="daypicker"/g) ?? []).length).toBe(1);
+  });
+
+  it('pages the dialog in place instead of closing it', async () => {
+    const html = await page('/?month=2026-12');
+    // The arrows stay plain links for the script-off path, and the page carries
+    // the swap that keeps the dialog open when the script is on.
+    expect(html).toContain('#days-dialog .daypicker');
+    expect(html).toContain("closest('.dayarrow[href]')");
+  });
+
+  it('offers only the days that hold statements', async () => {
+    const html = await page('/?month=2026-11');
+    expect(html).toContain('class="daypicker"');
+    expect(html).toContain('?day=2026-11-20');
+    // The 19th holds nothing, so it is a number rather than a link.
+    expect(html).not.toContain('?day=2026-11-19');
+    expect(html).toContain('Days are UTC');
+  });
+
+  it('pages only between the months that hold days', async () => {
+    // December holds today and nothing after it: the arrow forward is drawn but
+    // dimmed, where it used to page into a January no day covers.
+    const december = await page('/?month=2026-12');
+    expect(december).toContain('class="dayarrow off" title="No statements after this month"');
+    // September holds the oldest day, so its arrow back is the dimmed one.
+    const september = await page('/?month=2026-09');
+    expect(september).toContain('class="dayarrow off" title="No statements before this month"');
+  });
+
+  it('skips over a month that holds no day', async () => {
+    // September and November hold a day, October holds none: an arrow goes to
+    // the nearest month that has one instead of stopping on an empty grid.
+    const november = await page('/?month=2026-11');
+    expect(november).toContain('?month=2026-09');
+    expect(november).toContain('?month=2026-12');
+    expect(november).not.toContain('?month=2026-10');
+    expect(november).toContain('Previous month with statements — September 2026');
+    expect(november).toContain('Next month with statements — December 2026');
+    // Even the empty October, reached only by typing it, leads out to the months
+    // that do hold a day: back to September, forward to November.
+    const october = await page('/?month=2026-10');
+    expect(october).toContain('?month=2026-09');
+    expect(october).toContain('?month=2026-11');
+    expect(october).not.toContain('?month=2026-10');
+  });
+
+  it('narrows the table and the chart to the day that was picked', async () => {
+    const html = await page('/?day=2026-11-20');
+    expect(html).toContain('DAY_MARKER');
+    expect(html).not.toContain('NOW_MARKER');
+    // The date lives in the chart's head now, instead of a chip under it.
+    expect(html).toContain('class="selectedday">Nov 20, 2026<');
+    // The head's count is the cell's count: the same day list feeds both.
+    const head = html.match(/class="daycount">(\d+) statement/);
+    // The date beside the count already names the day: no "that day" on top.
+    expect(html).not.toContain('that day');
+    // The count comes before the calendar and the date it shows, not after the
+    // title with a dash in between.
+    expect(html.indexOf('class="daycount"')).toBeLessThan(html.indexOf('data-open="days-dialog"'));
+    const cell = html.match(/title="(\d+) statement\(s\) on Nov 20, 2026"/);
+    expect(head?.[1]).toBeDefined();
+    expect(head?.[1]).toBe(cell?.[1]);
+    expect(buckets(html)).toBe(24);
+  });
+
+  it('ignores a day nothing started on', async () => {
+    const html = await page('/?day=2026-11-19');
+    expect(html).not.toContain('class="chip"');
+    expect(html).toContain('NOW_MARKER');
+  });
+
+  it('offers a way back to today from a picked day', async () => {
+    const html = await page('/?day=2026-11-20');
+    // Back to today is the page without the day, so one link is enough.
+    const back = html.match(/class="dayclear" href="([^"]+)"/);
+    expect(back?.[1]).toBe('/#timings');
+    // Today's own head carries no such link: it is already the day it shows.
+    expect((await page('/')).includes('class="dayclear"')).toBe(false);
   });
 });
 
@@ -262,7 +394,7 @@ describe('fidelity in the timings table', () => {
     expect(html).toContain('value="model" selected');
     // ...the chart's hour links keep it, and the chip's clear link keeps it too.
     expect(html).toContain('fidelity=model#timings');
-    expect(html).toContain('window=24&fidelity=model#timings');
+    expect(html).toContain('fidelity=model&from=');
   });
 });
 

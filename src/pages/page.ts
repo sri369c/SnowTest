@@ -175,7 +175,6 @@ const STYLES = `
   .chartarea { fill: var(--chart); fill-opacity: .12; }
   .chartdot { fill: var(--chart); }
   .band { fill: var(--chart-band); pointer-events: none; }
-  .dayline { stroke: currentColor; stroke-opacity: .22; stroke-dasharray: 2 3; }
   .tooltip { position: absolute; transform: translate(-50%, -100%); pointer-events: none;
              background: var(--tooltip-bg); color: var(--tooltip-fg); font-size: .78rem;
              line-height: 1.35; padding: .3rem .5rem; border-radius: 6px; white-space: nowrap;
@@ -224,6 +223,50 @@ const STYLES = `
   /* The rows dropdown above the timings table. */
   .timings-filter { display: flex; align-items: center; gap: .5rem; margin: .6rem 0 .3rem; }
   .timings-filter label { font-size: .9rem; color: var(--muted); }
+  /* Day picker: the UTC days the timings table can be narrowed to, as a month
+     grid. A day nothing started on is a number, not a link. */
+  .daypicker { display: inline-block; border: 1px solid var(--border); border-radius: 10px;
+               background: var(--surface); padding: .55rem .7rem .5rem; margin: .2rem 0 .9rem; }
+  /* Arrow, month, arrow: centred together, so the pair reads as one control. */
+  .daypicker-head { display: flex; align-items: center; justify-content: center; gap: .5rem; }
+  .daypicker-head strong { font-size: .95rem; min-width: 9rem; text-align: center; }
+  .dayarrow { display: inline-flex; align-items: center; justify-content: center;
+              width: 1.9rem; height: 1.9rem; border-radius: 50%; color: var(--link);
+              text-decoration: none; font-size: 1.2rem; line-height: 1; }
+  .dayarrow:hover, .dayarrow:focus-visible { background: var(--input-bg);
+              outline: 1px solid var(--border); }
+  /* Still drawn, just not followable, so the month being out is visible. */
+  .dayarrow.off { color: var(--muted); opacity: .6; cursor: not-allowed; }
+  .daypicker-grid { border-collapse: collapse; margin-top: .3rem; }
+  .daypicker-grid th { font-size: .7rem; font-weight: 600; color: var(--muted); padding: .2rem .25rem; }
+  .daypicker-grid td { padding: 0; text-align: center; }
+  .daypicker-grid td a, .daypicker-grid td .off { display: block; min-width: 1.9rem;
+               padding: .28rem .2rem; font-size: .85rem; border-radius: 6px; text-decoration: none; }
+  .daypicker-grid td a { color: var(--link); }
+  .daypicker-grid td a:hover, .daypicker-grid td a:focus-visible { background: var(--input-bg);
+               outline: 1px solid var(--border); }
+  .daypicker-grid td .off { color: var(--muted); opacity: .4; }
+  .daypicker-grid td a[aria-current="date"] { background: var(--link); color: var(--bg); font-weight: 600; }
+  .daypicker p { margin: .45rem 0 0; font-size: .78rem; }
+  /* The window links and the calendar button share one line in the chart head. */
+  /* A flex row drops the whitespace between its items, so the separator dots had
+     nothing around them; the gap is the spacing the text lost. */
+  .chartlinks { display: inline-flex; align-items: center; gap: .35rem; }
+  /* The date the chart shows: the calendar sits before it, and a picked day
+     carries a × back to today. */
+  .selectedday { color: var(--fg); font-weight: 600; }
+  .dayclear { color: var(--muted); text-decoration: none; padding: 0 .1rem; font-size: 1rem; }
+  .dayclear:hover, .dayclear:focus-visible { color: var(--fg); }
+  .calbutton { display: inline-flex; align-items: center; border: 0; background: transparent;
+               color: var(--link); padding: .15rem .25rem; margin-left: .2rem; cursor: pointer;
+               border-radius: 6px; }
+  .calbutton svg { width: 1rem; height: 1rem; }
+  .calbutton:hover, .calbutton:focus-visible { background: var(--input-bg);
+               outline: 1px solid var(--border); }
+  /* Inside the dialog the grid is the dialog's content: the card around it goes. */
+  .modal .daypicker { border: 0; background: transparent; padding: 0; margin: 0; }
+  .daysdialog .daypicker-grid { width: 100%; }
+  .daysdialog .daypicker-grid td a, .daysdialog .daypicker-grid td .off { padding: .38rem .2rem; }
   .timings-filter select { font: inherit; font-size: .9rem; padding: .3rem 2rem .3rem .55rem;
                            border: 1px solid var(--border); border-radius: 6px;
                            background: var(--input-bg); color: inherit; }

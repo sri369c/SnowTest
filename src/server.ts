@@ -40,6 +40,7 @@ import {
   type HomeDatabaseState,
   type HomeFilterState,
   type HomeQueryState,
+  type HomeDayState,
   type HomeVolumeState,
 } from './pages/home.js';
 import { renderOperations } from './pages/operations.js';
@@ -88,11 +89,11 @@ const randomToken = (): string => randomUUID().replace(/-/g, '');
 const log = (...args: unknown[]): void => console.log(new Date().toISOString(), ...args);
 
 /**
- * An hour is a bounded slice, so selecting one shows all of it instead of the
- * latest page. The cap is the engine's own row limit; an hour with more than a
- * thousand statements keeps the most recent thousand, which the page says out loud.
+ * An hour or a day is a bounded slice, so selecting one shows all of it rather
+ * than the latest page. The cap is the engine's own row limit; a slice with more
+ * than a thousand statements keeps the most recent thousand, and says so.
  */
-const HOUR_LIMIT = 1000;
+const RANGE_LIMIT = 1000;
 
 /** Collapse whitespace and cap length so text stays on one log line. */
 function oneLine(text: string, max = 300): string {
@@ -382,12 +383,20 @@ export async function createServer(overrides: Partial<SnowtestConfig> = {}): Pro
     return c.text('Internal Server Error', 500);
   });
 
-  /** Chart windows the page offers, in hours. Anything else falls back to a day. */
-  const WINDOW_HOURS = [6, 24, 168];
+  /** `YYYY-MM-DD` as a UTC midnight, or null when it is not a day. */
+  const readDay = (raw: string | undefined): Date | null => {
+    if (!raw || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
+    const day = new Date(`${raw}T00:00:00.000Z`);
+    if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== raw) return null;
+    return day;
+  };
 
-  const readWindow = (raw: string | undefined): number => {
-    const hours = Number(raw);
-    return WINDOW_HOURS.includes(hours) ? hours : 24;
+  /** `YYYY-MM` as the first UTC day of that month, or null when it is not one. */
+  const readMonth = (raw: string | undefined): Date | null => {
+    if (!raw || !/^\d{4}-\d{2}$/.test(raw)) return null;
+    const month = new Date(`${raw}-01T00:00:00.000Z`);
+    if (!Number.isFinite(month.getTime()) || month.toISOString().slice(0, 7) !== raw) return null;
+    return month;
   };
 
   /** `from`/`to` as instants: unparseable or inverted values are simply not a filter. */
@@ -436,8 +445,9 @@ export async function createServer(overrides: Partial<SnowtestConfig> = {}): Pro
 
     // Timings are a convenience: a history table that cannot be read must not
     // take the landing page down with it.
-    const windowHours = readWindow(c.req.query('window'));
     const range = readRange(c.req.query('from'), c.req.query('to'));
+    const requestedDay = readDay(c.req.query('day'));
+    const requestedMonth = readMonth(c.req.query('month'));
     // The rows dropdown: `model` narrows the table to statements a dbt model sent,
     // which are the only ones that can carry a fidelity verdict.
     const fidelityOnly = c.req.query('fidelity') === 'model';
@@ -445,11 +455,23 @@ export async function createServer(overrides: Partial<SnowtestConfig> = {}): Pro
     let queryCount = 0;
     let volume: HomeVolumeState | null = null;
     let filter: HomeFilterState | null = null;
+    let days: HomeDayState[] = [];
+    let day: Date | null = null;
+    let month: Date | null = null;
     try {
       queryCount = await engine.queryHistoryCount({ onlyModels: fidelityOnly });
-      volume = await engine.queryVolume(windowHours);
+      days = await engine.historyDays();
+      // A day nothing started on is not a day the picker offers, so it is not a
+      // filter either: the URL says what the page shows, not what it was asked.
+      day = days.find((entry) => entry.day.getTime() === requestedDay?.getTime())?.day ?? null;
+      month = requestedMonth ?? day ?? new Date();
+      // The chart is always a day: the picked one, or today's when none is
+      // picked, so its head names a date and the picker has one to stand on.
+      const today = new Date(Math.floor(Date.now() / 86_400_000) * 86_400_000);
+      const chartDay = day ?? today;
+      volume = await engine.queryVolume(24, new Date(chartDay.getTime() + 24 * 3_600_000 - 1));
       if (range) {
-        queries = await engine.queryHistoryRange(range.from, range.to, HOUR_LIMIT, {
+        queries = await engine.queryHistoryRange(range.from, range.to, RANGE_LIMIT, {
           onlyModels: fidelityOnly,
         });
         // The hour's own count, not the page's: a busy hour holds more
@@ -460,13 +482,23 @@ export async function createServer(overrides: Partial<SnowtestConfig> = {}): Pro
         );
         filter = { ...range, statements: hour?.statements ?? queries.length };
       } else {
-        queries = await engine.queryHistory(PREVIEW_LIMIT, { onlyModels: fidelityOnly });
+        queries = day
+          ? await engine.queryHistoryRange(
+              day,
+              new Date(day.getTime() + 24 * 3_600_000),
+              RANGE_LIMIT,
+              { onlyModels: fidelityOnly },
+            )
+          : await engine.queryHistory(PREVIEW_LIMIT, { onlyModels: fidelityOnly });
       }
     } catch {
       queries = [];
       queryCount = 0;
       volume = null;
       filter = null;
+      days = [];
+      day = null;
+      month = null;
     }
 
     // The Clear Data tab redirects back here with what just happened, so the
@@ -499,10 +531,12 @@ export async function createServer(overrides: Partial<SnowtestConfig> = {}): Pro
         stages: catalog.stages.size,
         queries,
         queryCount,
-      fidelityOnly,
+        fidelityOnly,
         volume,
+        day,
+        days,
+        month,
         filter,
-        windowHours,
         notice,
         sessions: sessions.all().map((session) => ({
           user: session.user,
