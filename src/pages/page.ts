@@ -246,6 +246,11 @@ const STYLES = `
   .daypicker-grid td a:hover, .daypicker-grid td a:focus-visible { background: var(--input-bg);
                outline: 1px solid var(--border); }
   .daypicker-grid td .off { color: var(--muted); opacity: .4; }
+  /* Today is a wash, not a fill: the picked day is the cell the grid fills, so
+     today keeps a tint that gives way to it. It sits on the cell rather than on
+     the number, so a day with no statements keeps the same strength, and the
+     token is per palette because 7% on white reads like 16% on a dark surface. */
+  .daypicker-grid td[data-today] { background: var(--today-bg); border-radius: 6px; }
   .daypicker-grid td a[aria-current="date"] { background: var(--link); color: var(--bg); font-weight: 600; }
   .daypicker p { margin: .45rem 0 0; font-size: .78rem; }
   /* The window links and the calendar button share one line in the chart head. */

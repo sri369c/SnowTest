@@ -80,6 +80,9 @@ export const THEME_STYLES = `
     --pill-partial-fg: #bf8700; --pill-partial-bg: #f9f3e6;
     --pill-unsupported-fg: #b42318; --pill-unsupported-bg: #f9eded;
     --chart: #0969da; --chart-focus: rgba(9, 105, 218, 0.1); --chart-band: rgba(9, 105, 218, 0.14);
+    /* Today's wash in the day picker. Light pages take half the band's alpha:
+       the same tint reads far stronger on white than on a dark surface. */
+    --today-bg: rgba(9, 105, 218, 0.07);
   }
   html[data-theme="dawn"] {
     color-scheme: light;
@@ -96,6 +99,7 @@ export const THEME_STYLES = `
     --pill-partial-fg: #bf8700; --pill-partial-bg: #f4e9d5;
     --pill-unsupported-fg: #b42318; --pill-unsupported-bg: #f4e3dc;
     --chart: #286983; --chart-focus: rgba(40, 105, 131, 0.1); --chart-band: rgba(40, 105, 131, 0.14);
+    --today-bg: rgba(40, 105, 131, 0.07);
   }
   html[data-theme="latte"] {
     color-scheme: light;
@@ -112,6 +116,7 @@ export const THEME_STYLES = `
     --pill-partial-fg: #bf8700; --pill-partial-bg: #eae6dd;
     --pill-unsupported-fg: #b42318; --pill-unsupported-bg: #eae1e3;
     --chart: #0e5bf4; --chart-focus: rgba(14, 91, 244, 0.1); --chart-band: rgba(14, 91, 244, 0.14);
+    --today-bg: rgba(14, 91, 244, 0.07);
   }
   html[data-theme="sky"] {
     color-scheme: light;
@@ -128,6 +133,7 @@ export const THEME_STYLES = `
     --pill-partial-fg: #bf8700; --pill-partial-bg: #efede4;
     --pill-unsupported-fg: #b42318; --pill-unsupported-bg: #efe7eb;
     --chart: #1668c9; --chart-focus: rgba(22, 104, 201, 0.1); --chart-band: rgba(22, 104, 201, 0.14);
+    --today-bg: rgba(22, 104, 201, 0.07);
   }
   html[data-theme="mint"] {
     color-scheme: light;
@@ -144,6 +150,7 @@ export const THEME_STYLES = `
     --pill-partial-fg: #bf8700; --pill-partial-bg: #f0efde;
     --pill-unsupported-fg: #b42318; --pill-unsupported-bg: #f0eae5;
     --chart: #127a5b; --chart-focus: rgba(18, 122, 91, 0.1); --chart-band: rgba(18, 122, 91, 0.14);
+    --today-bg: rgba(18, 122, 91, 0.07);
   }
   html[data-theme="lilac"] {
     color-scheme: light;
@@ -160,6 +167,7 @@ export const THEME_STYLES = `
     --pill-partial-fg: #bf8700; --pill-partial-bg: #f5eee6;
     --pill-unsupported-fg: #b42318; --pill-unsupported-bg: #f5e8ed;
     --chart: #6b3fc4; --chart-focus: rgba(107, 63, 196, 0.1); --chart-band: rgba(107, 63, 196, 0.14);
+    --today-bg: rgba(107, 63, 196, 0.07);
   }
   html[data-theme="midnight"] {
     color-scheme: dark;
@@ -176,6 +184,7 @@ export const THEME_STYLES = `
     --pill-partial-fg: #e3b341; --pill-partial-bg: #201f1e;
     --pill-unsupported-fg: #f87171; --pill-unsupported-bg: #1d1721;
     --chart: #7aa2f7; --chart-focus: rgba(122, 162, 247, 0.14); --chart-band: rgba(122, 162, 247, 0.18);
+    --today-bg: rgba(122, 162, 247, 0.16);
   }
   html[data-theme="ocean"] {
     color-scheme: dark;
@@ -192,6 +201,7 @@ export const THEME_STYLES = `
     --pill-partial-fg: #e3b341; --pill-partial-bg: #1e2723;
     --pill-unsupported-fg: #f87171; --pill-unsupported-bg: #1b1e26;
     --chart: #4cc9f0; --chart-focus: rgba(76, 201, 240, 0.14); --chart-band: rgba(76, 201, 240, 0.18);
+    --today-bg: rgba(76, 201, 240, 0.16);
   }
   html[data-theme="forest"] {
     color-scheme: dark;
@@ -208,6 +218,7 @@ export const THEME_STYLES = `
     --pill-partial-fg: #e3b341; --pill-partial-bg: #212515;
     --pill-unsupported-fg: #f87171; --pill-unsupported-bg: #1e1c18;
     --chart: #6fcf97; --chart-focus: rgba(111, 207, 151, 0.14); --chart-band: rgba(111, 207, 151, 0.18);
+    --today-bg: rgba(111, 207, 151, 0.16);
   }
   html[data-theme="plum"] {
     color-scheme: dark;
@@ -224,6 +235,7 @@ export const THEME_STYLES = `
     --pill-partial-fg: #e3b341; --pill-partial-bg: #281d1c;
     --pill-unsupported-fg: #f87171; --pill-unsupported-bg: #25141f;
     --chart: #c792ea; --chart-focus: rgba(199, 146, 234, 0.14); --chart-band: rgba(199, 146, 234, 0.18);
+    --today-bg: rgba(199, 146, 234, 0.16);
   }
   html[data-theme="ember"] {
     color-scheme: dark;
@@ -240,6 +252,7 @@ export const THEME_STYLES = `
     --pill-partial-fg: #e3b341; --pill-partial-bg: #2b2214;
     --pill-unsupported-fg: #f87171; --pill-unsupported-bg: #281a17;
     --chart: #f0a35e; --chart-focus: rgba(240, 163, 94, 0.14); --chart-band: rgba(240, 163, 94, 0.18);
+    --today-bg: rgba(240, 163, 94, 0.16);
   }
   html[data-theme="graphite"] {
     color-scheme: dark;
@@ -256,6 +269,7 @@ export const THEME_STYLES = `
     --pill-partial-fg: #e3b341; --pill-partial-bg: #272419;
     --pill-unsupported-fg: #f87171; --pill-unsupported-bg: #241b1c;
     --chart: #5cc8c0; --chart-focus: rgba(92, 200, 192, 0.14); --chart-band: rgba(92, 200, 192, 0.18);
+    --today-bg: rgba(92, 200, 192, 0.16);
   }
   /* With no script no attribute is ever set, and the default is System: a dark
      device still gets a dark page. CSS cannot share a block between an attribute
@@ -277,6 +291,7 @@ export const THEME_STYLES = `
       --pill-partial-fg: #e3b341; --pill-partial-bg: #201f1e;
       --pill-unsupported-fg: #f87171; --pill-unsupported-bg: #1d1721;
       --chart: #7aa2f7; --chart-focus: rgba(122, 162, 247, 0.14); --chart-band: rgba(122, 162, 247, 0.18);
+      --today-bg: rgba(122, 162, 247, 0.16);
     }
   }
   /* The theme control: one button, a menu of palettes painted in their own colours. */

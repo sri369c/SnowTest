@@ -622,18 +622,22 @@ function renderDayPicker(
       ? `<span class="dayarrow off" title="${why}">${glyph}</span>`
       : `<a class="dayarrow" href="/?month=${monthParam(new Date(towards))}${keep}#timings" aria-label="${label}" title="${label}">${glyph}</a>`;
 
+  // Today is tinted in the grid, so it can be found before it is picked. The
+  // picked day is the one the grid fills, which keeps the two apart.
+  const today = isoDay(new Date());
   const cells: string[] = [];
   for (let blank = 0; blank < first.getUTCDay(); blank++) cells.push('<td></td>');
   for (let number = 1; number <= daysInMonth; number++) {
     const at = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), number));
     const statements = counts.get(at.getTime());
+    const mark = isoDay(at) === today ? ' data-today' : '';
     if (statements === undefined) {
-      cells.push(`<td><span class="off" title="No statements">${number}</span></td>`);
+      cells.push(`<td${mark}><span class="off" title="No statements">${number}</span></td>`);
       continue;
     }
     const current = picked !== null && isoDay(picked) === isoDay(at) ? ' aria-current="date"' : '';
     cells.push(
-      `<td><a href="/?day=${isoDay(at)}${keep}#timings"${current} title="${statements} statement(s) on ${formatDay(at)}">${number}</a></td>`,
+      `<td${mark}><a href="/?day=${isoDay(at)}${keep}#timings"${current} title="${statements} statement(s) on ${formatDay(at)}">${number}</a></td>`,
     );
   }
   while (cells.length % 7 !== 0) cells.push('<td></td>');

@@ -261,6 +261,15 @@ describe('the day picker', () => {
     expect(html).toContain("closest('.dayarrow[href]')");
   });
 
+  it('tints today in the grid, and only today', async () => {
+    const html = await page('/');
+    // One cell carries the wash, and it carries today's number: the picked day
+    // is the cell the grid fills, so today cannot take its place.
+    expect((html.match(/<td data-today>/g) ?? []).length).toBe(1);
+    const marked = html.match(/<td data-today>(.*?)<\/td>/);
+    expect(marked?.[1]).toContain(`>${new Date().getUTCDate()}<`);
+  });
+
   it('offers only the days that hold statements', async () => {
     const html = await page('/?month=2026-11');
     expect(html).toContain('class="daypicker"');
