@@ -225,16 +225,12 @@ const TIMES_SCRIPT = `<script>
   // A day or a month is selected on the server and named here, the way a stamp
   // is: toLocaleDateString is the reader's locale, which the server is not
   // handed and does not pretend to print.
-  const dayOf = (iso) => {
+  const nameOf = (iso, options) => {
     const [year, month, date] = iso.split('-').map(Number);
-    return new Date(year, month - 1, date)
-      .toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    return new Date(year, month - 1, date || 1).toLocaleDateString(undefined, options);
   };
-  const monthOf = (key) => {
-    const [year, month] = key.split('-').map(Number);
-    return new Date(year, month - 1, 1)
-      .toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-  };
+  const dayOf = (iso) => nameOf(iso, { month: 'short', day: 'numeric', year: 'numeric' });
+  const monthOf = (key) => nameOf(key, { month: 'long', year: 'numeric' });
   const relabel = () => {
     for (const node of document.querySelectorAll('[data-at]')) node.textContent = fullOf(node.dataset.at);
     for (const node of document.querySelectorAll('[data-day]')) node.textContent = dayOf(node.dataset.day);
@@ -243,8 +239,8 @@ const TIMES_SCRIPT = `<script>
       node.title = node.dataset.count + ' statement(s) on ' + dayOf(node.dataset.dayCell);
     }
     for (const node of document.querySelectorAll('[data-month-title]')) {
-      const direction = (node.getAttribute('aria-label') ?? '').startsWith('Previous') ? 'Previous' : 'Next';
-      const label = direction + ' month with statements — ' + monthOf(node.dataset.monthTitle);
+      const label = (node.dataset.arrow === 'previous' ? 'Previous' : 'Next')
+        + ' month with statements — ' + monthOf(node.dataset.monthTitle);
       node.title = label;
       node.setAttribute('aria-label', label);
     }
@@ -265,20 +261,19 @@ const TIMES_SCRIPT = `<script>
 
 // The page is rendered on the server, which runs in UTC and cannot know the
 // reader's clock. This hands it over in a `tz` cookie, once: the next load is
-// rendered in it, days and wash included. A browser that will not keep the cookie
-// reloads at most once per zone, so a blocked cookie cannot loop.
+// rendered in it, days and wash included. It reloads only after reading that zone
+// back out of the cookie, so a browser that keeps none stays a UTC page.
 const ZONE_SCRIPT = `<script>
 (() => {
   let zone = 'UTC';
   try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch {}
-  const cookie = /(?:^|;\\s*)tz=([^;]*)/.exec(document.cookie);
-  let sent = '';
-  try { sent = cookie ? decodeURIComponent(cookie[1]) : ''; } catch {}
-  if (sent === zone) return;
-  if (sessionStorage.getItem('snowtest-tz') === zone) return;
+  const saved = () => {
+    const hit = /(?:^|;\\s*)tz=([^;]*)/.exec(document.cookie);
+    try { return hit ? decodeURIComponent(hit[1]) : ''; } catch { return ''; }
+  };
+  if (saved() === zone) return;
   document.cookie = 'tz=' + encodeURIComponent(zone) + '; path=/; max-age=31536000; samesite=lax';
-  sessionStorage.setItem('snowtest-tz', zone);
-  location.reload();
+  if (saved() === zone) location.reload();
 })();
 </script>`;
 
@@ -486,7 +481,7 @@ function formatHour(date: Date): string {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-/** `Nov 20, 2026`: the chart head, the chip and a picker cell agree. */
+/** `Nov 20, 2026`: the chart head and a picker cell name the day alike. */
 function formatDay(day: string): string {
   const [year, month, date] = day.split('-').map(Number);
   return new Intl.DateTimeFormat('en-US', {
@@ -698,11 +693,18 @@ function renderDayPicker(
   const next = monthsHeld.find((key) => key > month) ?? null;
   // The arrow is drawn either way, one that cannot be followed dimmed: an arrow
   // that vanishes is a question, a dimmed one answers it. Its title names the
-  // month it lands on, so a jump over a gap is not a surprise.
-  const arrow = (towards: string | null, label: string, glyph: string, why: string): string =>
+  // month it lands on, so a jump over a gap is not a surprise; `data-arrow` says
+  // which way it goes, so the script can rebuild that title in its own words.
+  const arrow = (
+    towards: string | null,
+    direction: 'previous' | 'next',
+    label: string,
+    glyph: string,
+    why: string,
+  ): string =>
     towards === null
       ? `<span class="dayarrow off" title="${why}">${glyph}</span>`
-      : `<a class="dayarrow" data-month-title="${towards}" href="/?month=${towards}${keep}#timings" aria-label="${label}" title="${label}">${glyph}</a>`;
+      : `<a class="dayarrow" data-arrow="${direction}" data-month-title="${towards}" href="/?month=${towards}${keep}#timings" aria-label="${label}" title="${label}">${glyph}</a>`;
 
   // Today is tinted in the grid, so it can be found before it is picked. The
   // picked day is the one the grid fills, which keeps the two apart.
@@ -734,6 +736,7 @@ function renderDayPicker(
   <div class="daypicker-head">
     ${arrow(
       previous,
+      'previous',
       previous === null
         ? 'Previous month with statements'
         : `Previous month with statements — ${monthLabel(previous)}`,
@@ -743,6 +746,7 @@ function renderDayPicker(
     <strong data-month-at="${month}">${escapeHtml(name)}</strong>
     ${arrow(
       next,
+      'next',
       next === null
         ? 'Next month with statements'
         : `Next month with statements — ${monthLabel(next)}`,

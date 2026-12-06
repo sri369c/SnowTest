@@ -395,15 +395,9 @@ export async function createServer(overrides: Partial<SnowtestConfig> = {}): Pro
     return raw;
   };
 
-  /** `YYYY-MM` as a month in the same clock, or null when it is not one. */
-  const readMonth = (raw: string | undefined): string | null => {
-    if (!raw || !/^\d{4}-\d{2}$/.test(raw)) return null;
-    const [year, month] = raw.split('-').map(Number);
-    if (month < 1 || month > 12) return null;
-    const first = new Date(Date.UTC(year, month - 1, 1));
-    if (first.getUTCMonth() !== month - 1) return null;
-    return raw;
-  };
+  /** `YYYY-MM` as a month, or null when it is not one: `2026-00` is no month. */
+  const readMonth = (raw: string | undefined): string | null =>
+    raw && /^\d{4}-(?:0[1-9]|1[0-2])$/.test(raw) ? raw : null;
 
   /** `from`/`to` as instants: unparseable or inverted values are simply not a filter. */
   const readRange = (

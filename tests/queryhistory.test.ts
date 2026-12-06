@@ -255,14 +255,13 @@ describe('the day picker', () => {
 
   it('pages the dialog in place instead of closing it', async () => {
     const html = await page('/?month=2026-12');
-    // The arrows stay plain links for the script-off path, and the page carries
-    // the swap that keeps the dialog open when the script is on.
+    // The arrows stay plain links for the script-off path, and the page swaps
+    // the grid in place so the dialog stays open when the script is on. The way
+    // back says which way it goes, so the label can be rebuilt in the reader's
+    // language rather than sniffed out of the server's English.
     expect(html).toContain('#days-dialog .daypicker');
-    expect(html).toContain("closest('#days-dialog .dayarrow[href]')");
-    // Closing without picking puts the shown day's month back, so a look at
-    // another month is not remembered as a choice the next open repeats. The
-    // listener is on the document, so a refresh that swaps the body keeps it.
-    expect(html).toContain("document.addEventListener(\n    'toggle',");
+    expect(html).toContain('current.replaceWith(next)');
+    expect(html).toContain('data-arrow="previous"');
   });
 
   it('tints today in the grid, and only today', async () => {
@@ -368,6 +367,8 @@ describe('the day picker', () => {
     expect(november).not.toContain('?month=2026-10');
     expect(november).toContain('Previous month with statements — September 2026');
     expect(november).toContain('Next month with statements — December 2026');
+    // The way forward says which way it goes, so the script rebuilds its label.
+    expect(november).toContain('data-arrow="next"');
     // Even the empty October, reached only by typing it, leads out to the months
     // that do hold a day: back to September, forward to November.
     const october = await page('/?month=2026-10');
