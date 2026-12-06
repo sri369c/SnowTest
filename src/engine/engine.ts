@@ -359,6 +359,22 @@ export class Engine {
     await this.admin.run(`DELETE FROM ${HISTORY_DATABASE}.${HISTORY_SCHEMA}.${FIDELITY_TABLE}`);
   }
 
+  /**
+   * The days that hold at least one statement, for the day picker.
+   *
+   * Days are UTC, the clock `queryVolume` buckets in, and a day with nothing in
+   * it is left out rather than sent back as a zero: the list exists to say which
+   * days can be picked, so a day that cannot be picked has no place in it.
+   */
+  async historyDays(): Promise<Array<{ day: Date; statements: number }>> {
+    const rows = await this.queryOnAdmin(
+      `SELECT CAST(epoch_ms(date_trunc('day', start_time)) AS BIGINT) AS day, count(*)
+       FROM ${HISTORY_DATABASE}.${HISTORY_SCHEMA}.${HISTORY_TABLE}
+       GROUP BY 1 ORDER BY 1`,
+    );
+    return rows.map((row) => ({ day: new Date(Number(row[0])), statements: Number(row[1] ?? 0) }));
+  }
+
   /** How many statements the table holds, for the Clear Data tab. */
   async queryHistoryCount(options: { onlyModels?: boolean } = {}): Promise<number> {
     const rows = await this.queryOnAdmin(
