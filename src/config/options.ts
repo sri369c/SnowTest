@@ -159,6 +159,12 @@ export const ENV_ONLY: EnvOnlySpec[] = [
     description: 'Directory that backs internal stages.',
   },
   {
+    name: 'SNOWTEST_CONFIG',
+    default: 'unset — no conf file',
+    description:
+      'JSON file written by the Windows installer: port, host, dataDir and stageRoot. Flags and the environment still win over it.',
+  },
+  {
     name: 'SNOWTEST_CLOCK',
     default: 'unset — the host clock',
     description:

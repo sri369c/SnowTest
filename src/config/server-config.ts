@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs';
 
 import { normalizeName } from '../engine/catalog.js';
+import { loadPortableConf } from './portable.js';
 
 /** `SNOWTEST_CLOCK`: a frozen instant, or an offset that keeps moving. */
 export type Clock = { kind: 'fixed'; at: Date } | { kind: 'offset'; ms: number };
@@ -37,6 +38,10 @@ export interface SnowtestConfig {
   verbose: boolean;
   /** Directory for file-backed databases; null keeps everything in memory. */
   dataDir: string | null;
+  /** Directory for stage files; null uses a temp directory per process. */
+  stageRoot: string | null;
+  /** Absolute path of the portable install's conf file, or null when there is none. */
+  portable: string | null;
   /** Emulated clock; null uses the host clock. */
   clock: Clock | null;
   /** What the interceptor does with fidelity notes: nothing, report them, or refuse. */
@@ -61,6 +66,8 @@ export const DEFAULTS: SnowtestConfig = {
   roles: ['ACCOUNTADMIN', 'SYSADMIN', 'PUBLIC'],
   verbose: false,
   dataDir: null,
+  stageRoot: null,
+  portable: null,
   clock: null,
   fidelity: 'report',
   fidelityPinned: false,
@@ -145,10 +152,16 @@ function readList(value: string | undefined): string[] | undefined {
 
 export function loadConfig(overrides: Partial<SnowtestConfig> = {}): SnowtestConfig {
   const env = process.env;
+  // The portable installer's file, when there is one. Precedence, lowest first:
+  // defaults, that file, the environment, flags.
+  const portable = loadPortableConf(env);
+  const fromFile = portable?.conf ?? {};
   const config: SnowtestConfig = {
     ...DEFAULTS,
-    port: env.SNOWTEST_PORT ? parsePort(env.SNOWTEST_PORT, 'SNOWTEST_PORT') : DEFAULTS.port,
-    host: env.SNOWTEST_HOST ?? DEFAULTS.host,
+    port: env.SNOWTEST_PORT
+      ? parsePort(env.SNOWTEST_PORT, 'SNOWTEST_PORT')
+      : (fromFile.port ?? DEFAULTS.port),
+    host: env.SNOWTEST_HOST ?? fromFile.host ?? DEFAULTS.host,
     account: env.SNOWTEST_ACCOUNT ?? DEFAULTS.account,
     defaultDatabase: env.SNOWTEST_DATABASE ?? DEFAULTS.defaultDatabase,
     defaultSchema: env.SNOWTEST_SCHEMA ?? DEFAULTS.defaultSchema,
@@ -162,7 +175,9 @@ export function loadConfig(overrides: Partial<SnowtestConfig> = {}): SnowtestCon
     roles: readList(env.SNOWTEST_ROLES) ?? DEFAULTS.roles,
     jwtPublicKey: readPublicKey(env.SNOWTEST_JWT_PUBLIC_KEY),
     verbose: readBoolean(env.SNOWTEST_VERBOSE, 'SNOWTEST_VERBOSE'),
-    dataDir: env.SNOWTEST_DATA_DIR || DEFAULTS.dataDir,
+    dataDir: env.SNOWTEST_DATA_DIR || fromFile.dataDir || DEFAULTS.dataDir,
+    stageRoot: env.SNOWTEST_STAGE_ROOT || fromFile.stageRoot || DEFAULTS.stageRoot,
+    portable: portable?.path ?? DEFAULTS.portable,
     clock: parseClock(env.SNOWTEST_CLOCK),
     fidelity: parseFidelity(env.SNOWTEST_FIDELITY),
     ...overrides,

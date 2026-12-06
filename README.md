@@ -6,6 +6,9 @@ Snowflake, minus the cloud bill. SnowTest is a local Snowflake look-alike powere
 by DuckDB, so you can run your connectors, Snowpark and dbt projects on your
 laptop. Your data survives restarts, and your wallet survives too.
 
+On Windows, the setup in Releases is unsigned, so Windows may warn the first
+time you run it: choose **More info**, then **Run anyway**.
+
 ## Bring it up
 
 ```bash

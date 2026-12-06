@@ -67,7 +67,7 @@ describe('--help', () => {
 });
 
 describe('configuration page', () => {
-  const html = renderConfiguration('8.42.0');
+  const html = renderConfiguration('8.42.0', DEFAULTS);
 
   it('has a tab and a panel per section, keeping the old anchors', () => {
     for (const id of ['configuration', 'launcher', 'control-plane', 'staging']) {
@@ -100,14 +100,56 @@ describe('configuration page', () => {
   });
 
   it('escapes the version', () => {
-    const hostile = renderConfiguration('<script>alert(1)</script>');
+    const hostile = renderConfiguration('<script>alert(1)</script>', DEFAULTS);
     expect(hostile).not.toContain('<script>alert(1)</script>');
     expect(hostile).toContain('&lt;script&gt;');
   });
 });
 
+describe('a portable install describes its own folder', () => {
+  const conf = 'C:\\Program Files\\SnowTest\\SnowTest.conf';
+  const dataDir = 'C:\\Program Files\\SnowTest\\data';
+  const portable = { ...DEFAULTS, port: 3033, portable: conf, dataDir };
+
+  it('names the conf file and the data folder it is running from', () => {
+    const html = renderConfiguration('8.42.0', portable);
+    expect(html).toContain(conf);
+    expect(html).toContain(dataDir);
+  });
+
+  it('puts the real port in the seed example', () => {
+    const html = renderConfiguration('8.42.0', portable);
+    expect(html).toContain("http://localhost:3033/_snowtest/seed");
+    expect(html).not.toContain('localhost:3030');
+  });
+
+  it('does not offer the container launcher or container staging', () => {
+    const html = renderConfiguration('8.42.0', portable);
+    expect(html).not.toContain('the container launchers set');
+    expect(html).not.toContain('./setup.py up');
+    expect(html).toContain('SnowTest.cmd');
+    expect(html).toContain('unins000.exe');
+  });
+
+  it('drops container advice from troubleshooting and keeps its own', () => {
+    const html = renderTroubleshooting('8.42.0', portable);
+    expect(html).not.toContain('Podman');
+    expect(html).not.toContain('another container');
+    expect(html).not.toContain('setup.py logs');
+    expect(html).toContain(conf);
+    expect(html).toContain('SnowTest.cmd');
+  });
+
+  it('leaves a container install with its own advice', () => {
+    const html = renderTroubleshooting('8.42.0', DEFAULTS);
+    expect(html).toContain('Podman');
+    expect(html).toContain('setup.py logs');
+    expect(html).not.toContain('SnowTest.cmd');
+  });
+});
+
 describe('troubleshooting page', () => {
-  const html = renderTroubleshooting('8.42.0');
+  const html = renderTroubleshooting('8.42.0', DEFAULTS);
 
   it('numbers every symptom', () => {
     const numbers = [...html.matchAll(/<td class="rn">(\d+)<\/td>/g)].map((m) => Number(m[1]));
