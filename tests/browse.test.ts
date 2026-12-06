@@ -321,6 +321,27 @@ describe('dropping a row', () => {
     expect(html).toContain('no tables or views');
     expect(html).not.toContain('id="drop-dialog"');
   });
+
+  it('names the stored spelling in the form, and Cancel cannot post', () => {
+    const html = renderSchema('SNOWTEST', 'EXAMPLES', [{ name: 'MiXeD', kind: 'TABLE', rows: 1 }]);
+    // The address the form posts to is the row's button to set, with the name
+    // as the list stored it, so a quoted name is not folded to capitals.
+    expect(html).toContain('data-drop="/browse/SNOWTEST/EXAMPLES/MiXeD/drop"');
+    expect(html).toContain('data-object="MiXeD"');
+    expect(html).toContain('<form method="post" id="drop-form">');
+    // Cancel is a button, so it cannot submit the form on its own.
+    expect(html).toContain('<button type="button" class="refresh" data-close>Cancel</button>');
+  });
+
+  it('leaves the kind out of a drop that did not record it', () => {
+    const html = renderSchema('SNOWTEST', 'EXAMPLES', tables, {
+      kind: 'dropped',
+      name: 'CUSTOMERS',
+      objectKind: '',
+    });
+    expect(html).toContain('Dropped CUSTOMERS. Nothing else in this schema was touched.');
+    expect(html).not.toContain('Dropped CUSTOMERS ()');
+  });
 });
 
 describe('the drop route', () => {
@@ -411,5 +432,78 @@ describe('the drop route', () => {
     const response = await drop('ANYTHING', 'NOSUCH');
     expect(response.status).toBe(404);
     expect(await response.text()).toContain('Schema not found');
+  });
+
+  it('quotes the name as it is stored, not as the address spelt it', async () => {
+    await statement('CREATE TABLE SNOWTEST.EXAMPLES."MiXeD" (ID NUMBER)');
+    const response = await drop('MiXeD');
+    expect(response.status).toBe(303);
+    expect(response.headers.get('location')).toBe(
+      '/browse/SNOWTEST/EXAMPLES?dropped=MiXeD&kind=TABLE',
+    );
+    expect(await page('/browse/SNOWTEST/EXAMPLES')).not.toContain(
+      '/browse/SNOWTEST/EXAMPLES/MiXeD',
+    );
+    expect(await statement('SELECT * FROM SNOWTEST.EXAMPLES."MiXeD"')).toBe(422);
+
+    // The wire got the stored spelling between its quotes, so the case a
+    // quoted name holds is not folded away by the drop.
+    const history = await rows(
+      "SELECT query_text FROM SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY WHERE query_text LIKE 'DROP TABLE IF EXISTS%MiXeD%'",
+    );
+    expect(history).toHaveLength(1);
+    expect(history[0][0]).toContain('"SNOWTEST"."EXAMPLES"."MiXeD"');
+  });
+
+  it('takes a name with a space in it', async () => {
+    await statement('CREATE TABLE SNOWTEST.EXAMPLES."odd name" (ID NUMBER)');
+    const response = await drop('odd name');
+    expect(response.status).toBe(303);
+    expect(response.headers.get('location')).toBe(
+      '/browse/SNOWTEST/EXAMPLES?dropped=odd%20name&kind=TABLE',
+    );
+    expect(await page('/browse/SNOWTEST/EXAMPLES')).not.toContain('/browse/SNOWTEST/EXAMPLES/odd');
+    expect(await statement('SELECT * FROM SNOWTEST.EXAMPLES."odd name"')).toBe(422);
+  });
+
+  it('quotes a name that holds a quote of its own', async () => {
+    await statement('CREATE TABLE SNOWTEST.EXAMPLES."a""b" (ID NUMBER)');
+    const response = await drop('a"b');
+    expect(response.status).toBe(303);
+    expect(await statement('SELECT * FROM SNOWTEST.EXAMPLES."a""b"')).toBe(422);
+
+    const history = await rows(
+      "SELECT query_text FROM SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY WHERE query_text LIKE 'DROP TABLE IF EXISTS%'",
+    );
+    const dropped = history.map((row) => String(row[0])).filter((text) => text.startsWith('DROP TABLE IF EXISTS'));
+    expect(dropped.some((text) => text.includes('"a""b"'))).toBe(true);
+  });
+
+  it('takes the grants recorded on the object with it', async () => {
+    await statement('CREATE TABLE SNOWTEST.EXAMPLES.GRANTED_DROP (ID NUMBER)');
+    await statement('GRANT SELECT ON TABLE SNOWTEST.EXAMPLES.GRANTED_DROP TO ROLE SYSADMIN');
+    expect(await rows('SHOW GRANTS ON TABLE SNOWTEST.EXAMPLES.GRANTED_DROP')).toHaveLength(1);
+
+    const response = await drop('GRANTED_DROP');
+    expect(response.status).toBe(303);
+    expect(await rows('SHOW GRANTS ON TABLE SNOWTEST.EXAMPLES.GRANTED_DROP')).toHaveLength(0);
+  });
+
+  it('leaves a name that matches in another schema or database alone', async () => {
+    await statement('CREATE SCHEMA SNOWTEST.OTHER2');
+    await statement('CREATE TABLE SNOWTEST.OTHER2.KEEP_ME (ID NUMBER)');
+    await statement('CREATE DATABASE SNOWTEST2');
+    await statement('CREATE SCHEMA SNOWTEST2.EXAMPLES');
+    await statement('CREATE TABLE SNOWTEST2.EXAMPLES.KEEP_ME (ID NUMBER)');
+
+    // The object is looked up in one schema and the DROP names all three parts,
+    // so a matching name beside it is never what the row's button drops.
+    const response = await drop('KEEP_ME');
+    expect(response.status).toBe(303);
+    expect(response.headers.get('location')).toBe(
+      '/browse/SNOWTEST/EXAMPLES?dropped=KEEP_ME&kind=TABLE',
+    );
+    expect(await statement('SELECT * FROM SNOWTEST.OTHER2.KEEP_ME')).toBe(200);
+    expect(await statement('SELECT * FROM SNOWTEST2.EXAMPLES.KEEP_ME')).toBe(200);
   });
 });
