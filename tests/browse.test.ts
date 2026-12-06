@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Srinivas Chaturvedula
 
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
   PREVIEW_LIMIT,
@@ -11,6 +11,7 @@ import {
 } from '../src/pages/browse.js';
 import type { SnowtestConfig } from '../src/config/server-config.js';
 import { HOME_TABS, renderHome } from '../src/pages/home.js';
+import { createServer, type SnowtestServer } from '../src/server.js';
 
 const config: SnowtestConfig = {
   port: 3030,
@@ -243,5 +244,169 @@ describe('landing page', () => {
     expect(pane).toContain('SELECT 1 AS ONE');
     expect(pane).toContain('4ms');
     expect(pane).toContain('SNOWTEST_USER');
+  });
+});
+
+describe('dropping a row', () => {
+  const tables = [
+    { name: 'CUSTOMERS', kind: 'TABLE', rows: 2500 },
+    { name: 'ORDERS_V', kind: 'VIEW', rows: null },
+  ];
+
+  it('puts both actions in one cell, as icons with names', () => {
+    const html = renderSchema('SNOWTEST', 'EXAMPLES', tables);
+    expect(html).toContain('<th scope="col">Actions</th>');
+    // Both controls sit in that cell, preview first, and neither is a word.
+    expect(html).toMatch(/<td><span class="rowactions">.*?data-preview.*?data-drop.*?<\/span><\/td>/s);
+    expect(html).toContain('data-preview="/browse/SNOWTEST/EXAMPLES/CUSTOMERS"');
+    expect(html).toContain('aria-label="Preview CUSTOMERS"');
+    expect(html).toContain('data-drop="/browse/SNOWTEST/EXAMPLES/CUSTOMERS/drop"');
+    expect(html).toContain('data-object="CUSTOMERS"');
+    expect(html).toContain('data-kind="TABLE"');
+    // The delete is a danger control, so it is red before it is hovered.
+    expect(html).toContain('<button type="button" class="rowicon danger"');
+    expect(html).toContain('aria-label="Drop table CUSTOMERS"');
+    expect(html).toContain('aria-label="Drop view ORDERS_V"');
+    // The rows carry no word for either action; the dialog's own button is the
+    // only "Drop" on the page, and that is the confirmation.
+    const tbody = html.slice(html.indexOf('<tbody>'), html.indexOf('</tbody>'));
+    expect(tbody).not.toContain('>preview<');
+    expect(tbody).not.toContain('>Drop<');
+    // An icon with nothing saying what it does is a guess: both carry a name.
+    expect((html.match(/aria-label=/g) ?? []).length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('never prints the name in the dialog, so it cannot be copied out', () => {
+    const html = renderSchema('SNOWTEST', 'EXAMPLES', tables);
+    const dialog = html.slice(html.indexOf('id="drop-dialog"'));
+    expect(dialog).toContain('id="drop-word"');
+    expect(dialog).toContain('id="drop-go" disabled');
+    expect(dialog).not.toContain('CUSTOMERS');
+    expect(dialog).not.toContain('ORDERS_V');
+    // Nothing in the dialog can post until a row's button sets the address.
+    expect(dialog).toContain('<form method="post" id="drop-form">');
+  });
+
+  it('says what a drop did, and that it was the only one', () => {
+    const dropped = renderSchema('SNOWTEST', 'EXAMPLES', tables, {
+      kind: 'dropped',
+      name: 'CUSTOMERS',
+      objectKind: 'TABLE',
+    });
+    expect(dropped).toContain('role="status"');
+    expect(dropped).toContain('Dropped CUSTOMERS (table). Nothing else in this schema was touched.');
+
+    const gone = renderSchema('SNOWTEST', 'EXAMPLES', tables, {
+      kind: 'gone',
+      name: 'CUSTOMERS',
+      objectKind: '',
+    });
+    expect(gone).toContain('CUSTOMERS was already gone; nothing changed.');
+  });
+
+  it('escapes a name a URL could carry', () => {
+    const html = renderSchema('SNOWTEST', 'EXAMPLES', tables, {
+      kind: 'dropped',
+      name: '<img onerror=x>',
+      objectKind: 'TABLE',
+    });
+    expect(html).not.toContain('<img onerror=x>');
+  });
+
+  it('offers no drop when the schema is empty', () => {
+    const html = renderSchema('SNOWTEST', 'PUBLIC', []);
+    expect(html).toContain('no tables or views');
+    expect(html).not.toContain('id="drop-dialog"');
+  });
+});
+
+describe('the drop route', () => {
+  let server: SnowtestServer;
+
+  const statement = async (sql: string): Promise<number> => {
+    const response = await server.app.request('/api/v2/statements', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer test', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ statement: sql }),
+    });
+    return response.status;
+  };
+
+  const rows = async (sql: string): Promise<unknown[][]> => {
+    const response = await server.app.request('/api/v2/statements', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer test', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ statement: sql }),
+    });
+    const body = (await response.json()) as { data?: unknown[][] };
+    return body.data ?? [];
+  };
+
+  const drop = async (name: string, schema = 'EXAMPLES') =>
+    server.app.request(`/browse/SNOWTEST/${schema}/${encodeURIComponent(name)}/drop`, {
+      method: 'POST',
+    });
+
+  const page = async (path: string): Promise<string> => (await server.app.request(path)).text();
+
+  beforeAll(async () => {
+    server = await createServer({ dataDir: null });
+    expect(await statement('CREATE SCHEMA SNOWTEST.EXAMPLES')).toBe(200);
+    expect(await statement('CREATE TABLE SNOWTEST.EXAMPLES.DROP_ME (ID NUMBER)')).toBe(200);
+    expect(await statement('CREATE TABLE SNOWTEST.EXAMPLES.KEEP_ME (ID NUMBER)')).toBe(200);
+    expect(await statement('CREATE VIEW SNOWTEST.EXAMPLES.DROP_VIEW AS SELECT 1 AS ONE')).toBe(200);
+  });
+
+  afterAll(async () => {
+    await server?.close();
+  });
+
+  it('drops the table it names, whatever case the address spells', async () => {
+    const response = await drop('drop_me');
+    expect(response.status).toBe(303);
+    expect(response.headers.get('location')).toBe('/browse/SNOWTEST/EXAMPLES?dropped=DROP_ME&kind=TABLE');
+
+    const html = await page(response.headers.get('location') ?? '');
+    expect(html).toContain('Dropped DROP_ME (table). Nothing else in this schema was touched.');
+    expect(html).not.toContain('/browse/SNOWTEST/EXAMPLES/DROP_ME');
+    // The other objects are still there, and still have their rows.
+    expect(html).toContain('/browse/SNOWTEST/EXAMPLES/KEEP_ME');
+
+    expect(await statement('SELECT * FROM SNOWTEST.EXAMPLES.DROP_ME')).toBe(422);
+    expect(await statement('SELECT * FROM SNOWTEST.EXAMPLES.KEEP_ME')).toBe(200);
+
+    // The wire's own DROP ran, so it is in the timings table like any other.
+    const history = await rows(
+      "SELECT query_text FROM SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY WHERE query_text LIKE 'DROP TABLE IF EXISTS%DROP_ME%'",
+    );
+    expect(history).toHaveLength(1);
+    expect(await page('/browse/SNOWTEST/EXAMPLES/DROP_ME')).toContain('Object not found');
+  });
+
+  it("drops a view with the view's own statement", async () => {
+    const response = await drop('DROP_VIEW');
+    expect(response.status).toBe(303);
+    expect(response.headers.get('location')).toBe('/browse/SNOWTEST/EXAMPLES?dropped=DROP_VIEW&kind=VIEW');
+
+    const html = await page(response.headers.get('location') ?? '');
+    expect(html).toContain('Dropped DROP_VIEW (view). Nothing else in this schema was touched.');
+    expect(html).not.toContain('/browse/SNOWTEST/EXAMPLES/DROP_VIEW');
+    expect(html).toContain('0 view(s)');
+  });
+
+  it('says a name was already gone instead of failing', async () => {
+    const response = await drop('GONE_ME');
+    expect(response.status).toBe(303);
+    expect(response.headers.get('location')).toBe('/browse/SNOWTEST/EXAMPLES?dropped=GONE_ME&gone=1');
+    const html = await page('/browse/SNOWTEST/EXAMPLES?dropped=GONE_ME&gone=1');
+    expect(html).toContain('GONE_ME was already gone; nothing changed.');
+    // The flag is for the reload after the drop, not for the page after it.
+    expect(html).toContain('history.replaceState');
+  });
+
+  it('is a 404 page when the schema is not there', async () => {
+    const response = await drop('ANYTHING', 'NOSUCH');
+    expect(response.status).toBe(404);
+    expect(await response.text()).toContain('Schema not found');
   });
 });
