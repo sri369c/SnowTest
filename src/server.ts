@@ -619,7 +619,18 @@ app.get('/configuration', (c) => c.html(renderConfiguration(SERVER_VERSION)));
     } finally {
       connection.close();
     }
-    return c.html(renderSchema(database, schema, tables));
+    // A drop comes back here with what it did: a banner once, not a state the
+    // page keeps, because the flag is dropped from the address by the page.
+    const dropped = c.req.query('dropped');
+    const notice =
+      dropped === undefined
+        ? undefined
+        : {
+            kind: c.req.query('gone') === '1' ? ('gone' as const) : ('dropped' as const),
+            name: dropped,
+            objectKind: c.req.query('kind') ?? '',
+          };
+    return c.html(renderSchema(database, schema, tables, notice));
   });
 
   app.get('/browse/:database/:schema/:table', async (c) => {
@@ -670,6 +681,71 @@ app.get('/configuration', (c) => c.html(renderConfiguration(SERVER_VERSION)));
     } finally {
       connection.close();
     }
+  });
+
+  // A drop cannot be undone, so it is a POST behind a dialog that makes the
+  // object's name be typed. The object and its kind are read again here rather
+  // than taken from the form: a name that went between the page and the click
+  // is not an error, and a kind the page guessed is never put into SQL.
+  app.post('/browse/:database/:schema/:table/drop', async (c) => {
+    const database = normalizeName(c.req.param('database'));
+    const schema = normalizeName(c.req.param('schema'));
+    const back = `/browse/${encodeURIComponent(database)}/${encodeURIComponent(schema)}`;
+    if (!catalog.getSchema(database, schema)) {
+      return c.html(
+        renderMissing('Schema not found', `No schema ${database}.${schema} in this account.`),
+        404,
+      );
+    }
+    // The URL spells the name the way the page did; the list spells it the way
+    // it is stored, and that spelling is what the drop quotes.
+    const requested = c.req.param('table').toUpperCase();
+    const object = (await engine.listTables(database, schema)).find(
+      (entry) => entry.name.toUpperCase() === requested,
+    );
+    if (!object) {
+      return c.redirect(`${back}?dropped=${encodeURIComponent(requested)}&gone=1`, 303);
+    }
+    // `VIEW` is the only other kind a schema can list; a third is not an object
+    // this page drops, and it is refused rather than guessed at.
+    if (object.kind !== 'TABLE' && object.kind !== 'VIEW') {
+      return c.html(
+        renderMissing(
+          'Cannot drop',
+          `${object.name} is a ${object.kind.toLowerCase()}, which this page cannot drop.`,
+        ),
+        400,
+      );
+    }
+    const session = new Session(
+      {
+        id: sessions.allocateId(),
+        user: 'SNOWTEST_DROP',
+        role: config.defaultRole,
+        database,
+        schema,
+        warehouse: config.defaultWarehouse,
+        clock: config.clock,
+      },
+      catalog,
+    );
+    try {
+      // The wire's own DROP, not a shortcut: QUERY_HISTORY records it and the
+      // grants recorded on the object are purged, exactly as for a client.
+      await router.execute(
+        `DROP ${object.kind} IF EXISTS ${quoteIdent(database)}.${quoteIdent(schema)}.${quoteIdent(object.name)}`,
+        session,
+      );
+    } catch (error) {
+      const message = error instanceof SnowflakeError ? error.message : String(error);
+      return c.html(renderMissing('Drop failed', message), 500);
+    } finally {
+      closeSession(session);
+    }
+    return c.redirect(
+      `${back}?dropped=${encodeURIComponent(object.name)}&kind=${encodeURIComponent(object.kind)}`,
+      303,
+    );
   });
 
   // ---------------------------------------------------------------------------

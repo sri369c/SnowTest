@@ -151,6 +151,17 @@ const STYLES = `
   .scroller { overflow-x: auto; margin: 1.25rem 0; }
   .scroller table { min-width: 100%; }
   .scroller td { white-space: nowrap; }
+  /* A row's actions are icons; the drop stays quiet until the dialog behind it
+     says what it costs. */
+  .rowactions { display: inline-flex; align-items: center; gap: .55rem; vertical-align: middle; }
+  .rowicon { display: inline-flex; color: var(--link); background: none; border: none;
+             padding: 0; cursor: pointer; border-radius: 3px; }
+  .rowicon svg { width: 15px; height: 15px; display: block; }
+  .rowicon:hover { background: var(--surface); }
+  /* A delete is said in red before the pointer gets there, not after. */
+  .rowicon.danger { color: var(--danger-fg); }
+  .rowicon.danger:hover { background: var(--danger-hover); }
+  .rowicon:focus-visible { outline: 1px solid var(--link); outline-offset: 2px; }
 
   /* Vertical cap for the data tables: twelve rows, then a scrollbar. The header
      sticks, so a scrolled table never loses its column names. */
