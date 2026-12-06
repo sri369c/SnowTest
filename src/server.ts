@@ -383,20 +383,22 @@ export async function createServer(overrides: Partial<SnowtestConfig> = {}): Pro
     return c.text('Internal Server Error', 500);
   });
 
-  /** `YYYY-MM-DD` as a UTC midnight, or null when it is not a day. */
+  /** `YYYY-MM-DD` as a midnight in the page's own clock, or null when not a day. */
   const readDay = (raw: string | undefined): Date | null => {
     if (!raw || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
-    const day = new Date(`${raw}T00:00:00.000Z`);
-    if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== raw) return null;
+    const [year, month, date] = raw.split('-').map(Number);
+    const day = new Date(year, month - 1, date);
+    if (day.getFullYear() !== year || day.getMonth() !== month - 1 || day.getDate() !== date) return null;
     return day;
   };
 
-  /** `YYYY-MM` as the first UTC day of that month, or null when it is not one. */
+  /** `YYYY-MM` as the first day of that month in the same clock, or null. */
   const readMonth = (raw: string | undefined): Date | null => {
     if (!raw || !/^\d{4}-\d{2}$/.test(raw)) return null;
-    const month = new Date(`${raw}-01T00:00:00.000Z`);
-    if (!Number.isFinite(month.getTime()) || month.toISOString().slice(0, 7) !== raw) return null;
-    return month;
+    const [year, month] = raw.split('-').map(Number);
+    const first = new Date(year, month - 1, 1);
+    if (first.getFullYear() !== year || first.getMonth() !== month - 1) return null;
+    return first;
   };
 
   /** `from`/`to` as instants: unparseable or inverted values are simply not a filter. */
@@ -467,7 +469,10 @@ export async function createServer(overrides: Partial<SnowtestConfig> = {}): Pro
       month = requestedMonth ?? day ?? new Date();
       // The chart is always a day: the picked one, or today's when none is
       // picked, so its head names a date and the picker has one to stand on.
-      const today = new Date(Math.floor(Date.now() / 86_400_000) * 86_400_000);
+      // Today is the page's own midnight, the clock the rows and the axis use:
+      // a UTC midnight is a day ahead of the clock every other part shows.
+      const now = new Date();
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
       const chartDay = day ?? today;
       volume = await engine.queryVolume(24, new Date(chartDay.getTime() + 24 * 3_600_000 - 1));
       if (range) {

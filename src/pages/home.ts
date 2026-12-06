@@ -64,9 +64,9 @@ export interface HomeFilterState {
   statements: number;
 }
 
-/** One UTC day the timings table can be narrowed to, and what it holds. */
+/** One day the timings table can be narrowed to, and what it holds. */
 export interface HomeDayState {
-  /** UTC midnight of that day. */
+  /** Midnight of that day, in the page's clock. */
   day: Date;
   statements: number;
 }
@@ -88,9 +88,9 @@ export interface HomeState {
   filter?: HomeFilterState | null;
   /** Set when a day was picked, so the table and the chart show that day only. */
   day?: Date | null;
-  /** The UTC days that hold statements, for the day picker. */
+  /** The days that hold statements, for the day picker. */
   days?: HomeDayState[];
-  /** The UTC month the day picker is showing. */
+  /** The month the day picker is showing. */
   month?: Date | null;
   /** What a clear just did, carried across the reload that follows it. */
   notice?: { kind: 'timings' | 'reset' | 'seed'; text: string } | null;
@@ -274,6 +274,25 @@ const CLEAR_SCRIPT = `<script>
   // and table behind it are not reloaded under the pointer.
   const daysDialog = document.getElementById('days-dialog');
   if (daysDialog) {
+    // The month is a look inside the dialog, not a state the page keeps: paging
+    // to a month and closing without picking a day leaves nothing behind, so the
+    // next open starts from the month of the day the page shows. That markup is
+    // the one this load rendered, before any arrow touched it.
+    const opening = daysDialog.querySelector('.daypicker')?.outerHTML ?? '';
+    // Toggle rather than close: the same thing for a dialog that opened and
+    // closed, and it is the one this page is sure to receive.
+    daysDialog.addEventListener('toggle', () => {
+      if (daysDialog.open) return;
+      const current = daysDialog.querySelector('.daypicker');
+      if (opening && current && current.outerHTML !== opening) current.outerHTML = opening;
+      // The bar names the day the page shows, so the month that was only looked
+      // at is dropped from it along with the grid above.
+      const query = new URLSearchParams(location.search);
+      if (!query.has('month')) return;
+      query.delete('month');
+      const search = query.toString();
+      history.replaceState(null, '', location.pathname + (search ? '?' + search : '') + location.hash);
+    });
     daysDialog.addEventListener('click', async (event) => {
       const arrow = event.target.closest('.dayarrow[href]');
       if (!arrow) return;
@@ -405,18 +424,17 @@ function formatHour(date: Date): string {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-/** `YYYY-MM-DD`, UTC: the day picker's links and the day filter's value. */
+/** `YYYY-MM-DD` in the page's own clock, for the picker's links and the filter. */
 function isoDay(day: Date): string {
-  return day.toISOString().slice(0, 10);
+  return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
 }
 
-/** `Nov 20, 2026`, UTC: the chart head, the chip and a picker cell agree. */
+/** `Nov 20, 2026`: the chart head, the chip and a picker cell agree. */
 function formatDay(day: Date): string {
   return new Intl.DateTimeFormat('en-US', {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
-    timeZone: 'UTC',
   }).format(day);
 }
 
@@ -437,7 +455,7 @@ function renderVolumeChart(
   /** Query suffix to carry through every link: the rows dropdown is a choice the
    *  reader made, and clicking an hour is not a reason to undo it. */
   keep = '',
-  /** The UTC day the chart is anchored to when a day was picked; today otherwise. */
+  /** The day the chart is anchored to when a day was picked; today otherwise. */
   picked: Date | null = null,
   /** The day list the calendar cell counts from, so the head reads that same
    *  number: the picked day's count, or today's while today has a row there. */
@@ -451,9 +469,9 @@ function renderVolumeChart(
   // The head's count is the one the calendar cell shows, read from the same list:
   // two ways of summing one table cannot make them disagree. Today has no row
   // there until a statement has run, so it falls back to the chart's own sum.
-  const utc = (at: Date): number => Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate());
-  const shown = utc(picked ?? new Date());
-  const entry = days.find((day) => utc(day.day) === shown);
+  const dayKey = (at: Date): number => new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
+  const shown = dayKey(picked ?? new Date());
+  const entry = days.find((day) => dayKey(day.day) === shown);
   const dayStatements = entry ? entry.statements : volume.total;
   // The count sits in front of the calendar and the day it shows, so the line
   // reads as that day's count and not as a note after the title; the - was the
@@ -570,13 +588,13 @@ ${hits}
 }
 
 /**
- * The day picker: one month of UTC days, and only the days something started
- * on are links.
+ * The day picker: one month of days, and only the days something started on
+ * are links.
  *
- * Days are UTC while the hour labels are the reader's zone, because the list of
- * days is a count in SQL and the server cannot know a reader's zone. The picker
- * says so instead of pretending the two grids agree. Every link is a plain GET,
- * so the picker works with the script switched off.
+ * Days follow the server's clock, the one the timings table prints, because the
+ * list of days is counted in SQL and the server cannot be handed a reader's zone;
+ * the hour labels follow the browser's zone, and the picker says so. Every link
+ * is a plain GET, so the picker works with the script switched off.
  */
 function renderDayPicker(
   days: HomeDayState[],
@@ -595,14 +613,13 @@ function renderDayPicker(
   const counts = new Map<number, number>();
   for (const entry of days) counts.set(entry.day.getTime(), entry.statements);
 
-  const first = new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth(), 1));
-  const daysInMonth = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
-  const monthParam = (at: Date): string => `${at.toISOString().slice(0, 7)}`;
+  const first = new Date(month.getFullYear(), month.getMonth(), 1);
+  const daysInMonth = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  const monthParam = (at: Date): string => `${at.getFullYear()}-${pad(at.getMonth() + 1)}`;
   const monthLabel = (at: number | Date): string =>
     new Intl.DateTimeFormat('en-US', {
       month: 'long',
       year: 'numeric',
-      timeZone: 'UTC',
     }).format(new Date(at));
   const name = monthLabel(first);
 
@@ -626,9 +643,9 @@ function renderDayPicker(
   // picked day is the one the grid fills, which keeps the two apart.
   const today = isoDay(new Date());
   const cells: string[] = [];
-  for (let blank = 0; blank < first.getUTCDay(); blank++) cells.push('<td></td>');
+  for (let blank = 0; blank < first.getDay(); blank++) cells.push('<td></td>');
   for (let number = 1; number <= daysInMonth; number++) {
-    const at = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), number));
+    const at = new Date(first.getFullYear(), first.getMonth(), number);
     const statements = counts.get(at.getTime());
     const mark = isoDay(at) === today ? ' data-today' : '';
     if (statements === undefined) {
@@ -672,16 +689,16 @@ function renderDayPicker(
     <tr>${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((day) => `<th scope="col">${day}</th>`).join('')}</tr>
 ${rows.join('\n')}
   </table>
-  <p class="muted">Only a day with statements can be picked. Days are UTC; the chart's hour labels follow your browser's zone.</p>
+  <p class="muted">Only a day with statements can be picked. Days follow the server's clock, the one the timings table prints.</p>
   </div>
   <div class="modal-actions"><button type="button" class="refresh" data-close>Close</button></div>
 </dialog>`;
 }
 
-/** The first UTC midnight of the month a day sits in. */
+/** The first midnight of the month a day sits in, in the page's clock. */
 function monthStart(at: number | Date): number {
   const day = new Date(at);
-  return Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), 1);
+  return new Date(day.getFullYear(), day.getMonth(), 1).getTime();
 }
 
 export function renderHome(

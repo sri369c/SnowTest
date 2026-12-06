@@ -362,17 +362,29 @@ export class Engine {
   /**
    * The days that hold at least one statement, for the day picker.
    *
-   * Days are UTC, the clock `queryVolume` buckets in, and a day with nothing in
-   * it is left out rather than sent back as a zero: the list exists to say which
-   * days can be picked, so a day that cannot be picked has no place in it.
+   * Days are counted in the page's own clock, the one the timings table prints,
+   * and a day with nothing in it is left out rather than sent back as a zero: the
+   * list exists to say which days can be picked, so a day that cannot be picked
+   * has no place in it.
    */
   async historyDays(): Promise<Array<{ day: Date; statements: number }>> {
     const rows = await this.queryOnAdmin(
-      `SELECT CAST(epoch_ms(date_trunc('day', start_time)) AS BIGINT) AS day, count(*)
+      `SELECT CAST(epoch_ms(date_trunc('hour', start_time)) AS BIGINT) AS hour, count(*)
        FROM ${HISTORY_DATABASE}.${HISTORY_SCHEMA}.${HISTORY_TABLE}
        GROUP BY 1 ORDER BY 1`,
     );
-    return rows.map((row) => ({ day: new Date(Number(row[0])), statements: Number(row[1] ?? 0) }));
+    // The hours are counted in SQL and folded into local days here. SQL cannot be
+    // handed the reader's zone, and days counted in the stored UTC clock put a
+    // statement from this evening on tomorrow's cell.
+    const counts = new Map<number, number>();
+    for (const row of rows) {
+      const at = new Date(Number(row[0]));
+      const day = new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
+      counts.set(day, (counts.get(day) ?? 0) + Number(row[1] ?? 0));
+    }
+    return [...counts.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([day, statements]) => ({ day: new Date(day), statements }));
   }
 
   /** How many statements the table holds, for the Clear Data tab. */

@@ -211,7 +211,7 @@ describe('the day picker', () => {
   beforeAll(async () => {
     server = await createServer({ dataDir: null });
     // A statement from before this server started, written the way the
-    // interceptor writes one. Days are UTC, so the date is not the host's.
+    // interceptor writes one. Days are the page's clock, not UTC midnight.
     await server.engine.queryOnAdmin(
       `WITH n AS (SELECT nextval('SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY_SEQ') AS v)
        INSERT INTO SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY
@@ -259,6 +259,9 @@ describe('the day picker', () => {
     // the swap that keeps the dialog open when the script is on.
     expect(html).toContain('#days-dialog .daypicker');
     expect(html).toContain("closest('.dayarrow[href]')");
+    // Closing without picking puts the shown day's month back, so a look at
+    // another month is not remembered as a choice the next open repeats.
+    expect(html).toContain("daysDialog.addEventListener('toggle'");
   });
 
   it('tints today in the grid, and only today', async () => {
@@ -267,7 +270,8 @@ describe('the day picker', () => {
     // is the cell the grid fills, so today cannot take its place.
     expect((html.match(/<td data-today>/g) ?? []).length).toBe(1);
     const marked = html.match(/<td data-today>(.*?)<\/td>/);
-    expect(marked?.[1]).toContain(`>${new Date().getUTCDate()}<`);
+    // Today is the page's own clock, the one the timings table prints.
+    expect(marked?.[1]).toContain(`>${new Date().getDate()}<`);
   });
 
   it('offers only the days that hold statements', async () => {
@@ -276,7 +280,7 @@ describe('the day picker', () => {
     expect(html).toContain('?day=2026-11-20');
     // The 19th holds nothing, so it is a number rather than a link.
     expect(html).not.toContain('?day=2026-11-19');
-    expect(html).toContain('Days are UTC');
+    expect(html).toContain("the server's clock");
   });
 
   it('pages only between the months that hold days', async () => {
