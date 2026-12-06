@@ -166,8 +166,11 @@ const DROP_PANEL = `<dialog class="modal" id="drop-dialog" aria-labelledby="drop
     dialog.showModal();
     word.focus();
   });
+  // The name has to be typed in capitals, whatever the object's own spelling
+  // is: a quoted mixed-case name is confirmed by its capitals, which is what
+  // the label says, and the address the form posts to carries its real name.
   word.addEventListener('input', () => {
-    go.disabled = !target || word.value !== target.name;
+    go.disabled = !target || word.value !== target.name.toUpperCase();
   });
 })();
 </script>`;

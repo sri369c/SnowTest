@@ -281,6 +281,9 @@ describe('dropping a row', () => {
     const dialog = html.slice(html.indexOf('id="drop-dialog"'));
     expect(dialog).toContain('id="drop-word"');
     expect(dialog).toContain('id="drop-go" disabled');
+    // Capitals are what the label asks for, so a quoted name is typed in them
+    // too: `MiXeD` is confirmed by `MIXED`, not by its own spelling.
+    expect(dialog).toContain('word.value !== target.name.toUpperCase()');
     expect(dialog).not.toContain('CUSTOMERS');
     expect(dialog).not.toContain('ORDERS_V');
     // Nothing in the dialog can post until a row's button sets the address.
