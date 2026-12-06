@@ -85,13 +85,69 @@ var
     because the conf is one of the files that goes. }
   DataDirAtUninstall: String;
   DeleteData: Boolean;
+  DataDirLooksOurs: Boolean;
+
+{ True when the folder exists and holds nothing. }
+function IsEmptyFolder(const Path: String): Boolean;
+var
+  Found: TFindRec;
+begin
+  Result := True;
+  if not DirExists(Path) then
+    Exit;
+  if FindFirst(AddBackslash(Path) + '*', Found) then
+  begin
+    try
+      repeat
+        if (Found.Name <> '.') and (Found.Name <> '..') then
+        begin
+          Result := False;
+          Exit;
+        end;
+      until not FindNext(Found);
+    finally
+      FindClose(Found);
+    end;
+  end;
+end;
+
+{ A folder is SnowTest's own only when it holds a file nothing else creates: the
+  query history every start writes, or the default database. The name matters
+  here, not the extension: someone else's .duckdb files are not ours to touch. }
+function LooksLikeSnowTestData(const Path: String): Boolean;
+begin
+  Result := DirExists(Path) and
+    (FileExists(AddBackslash(Path) + 'query_history.db') or
+     FileExists(AddBackslash(Path) + 'SNOWTEST.duckdb'));
+end;
+
+{ A folder that already holds someone else's files is never used as the data
+  folder. Pointing SnowTest at Documents must not scatter databases through it,
+  and must not leave an uninstall looking at a folder it could delete. The
+  databases go into a snowtest_data folder inside whatever was chosen. }
+function ResolveDataDir(const Chosen: String): String;
+var
+  Path: String;
+begin
+  Path := Chosen;
+  if (Path <> '') and (Copy(Path, Length(Path), 1) = '\') then
+    Path := Copy(Path, 1, Length(Path) - 1);
+  Result := Path;
+  if not DirExists(Path) then
+    Exit;
+  if LooksLikeSnowTestData(Path) or IsEmptyFolder(Path) then
+    Exit;
+  { Anything else gets a folder of ours inside it, even one already called
+    snowtest_data: a folder with other people's files in it is not ours to use. }
+  Result := AddBackslash(Path) + 'snowtest_data';
+end;
 
 procedure InitializeWizard;
 begin
   DataDirPage := CreateInputDirPage(wpSelectDir,
     'Data folder',
     'Where should SnowTest keep its databases?',
-    'This follows the program folder unless you choose another one. Point it at a folder that already holds databases to carry on where the last install left off.',
+    'This follows the program folder unless you choose another one. Point it at an existing SnowTest data folder to carry on where the last install left off. A folder that already holds other files is never used as it is: the databases go into a snowtest_data folder inside it.',
     False, '');
   DataDirPage.Add('Data folder:');
   InitialDataDir := ExpandConstant('{localappdata}\{#AppName}\data');
@@ -108,6 +164,7 @@ end;
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
   Port: Integer;
+  Resolved: String;
 begin
   Result := True;
   if CurPageID = DataDirPage.ID then
@@ -116,6 +173,17 @@ begin
     begin
       MsgBox('Choose a folder for the databases.', mbError, MB_OK);
       Result := False;
+    end
+    else
+    begin
+      Resolved := ResolveDataDir(Trim(DataDirPage.Values[0]));
+      if CompareText(Resolved, Trim(DataDirPage.Values[0])) <> 0 then
+      begin
+        DataDirPage.Values[0] := Resolved;
+        MsgBox('That folder already holds other files, so it is not used as it is.'
+          + #13#10#13#10 + 'SnowTest will keep its databases in:' + #13#10 + Resolved,
+          mbInformation, MB_OK);
+      end;
     end;
   end;
   if CurPageID = PortPage.ID then
@@ -138,7 +206,7 @@ begin
   if CurPageID <> DataDirPage.ID then
     Exit;
   if (DataDirPage.Values[0] = '') or (DataDirPage.Values[0] = InitialDataDir) then
-    DataDirPage.Values[0] := ExpandConstant('{app}\data');
+    DataDirPage.Values[0] := ExpandConstant('{app}\snowtest_data');
 end;
 
 { Backslashes are the only character that needs escaping in a Windows path
@@ -165,7 +233,9 @@ begin
   DataDir := Trim(DataDirPage.Values[0]);
   { A silent install never shows the page, so the untouched default arrives here. }
   if (DataDir = '') or (DataDir = InitialDataDir) then
-    DataDir := ExpandConstant('{app}\data');
+    DataDir := ExpandConstant('{app}\snowtest_data');
+  { The same rule the page applies, in case this ran without the page. }
+  DataDir := ResolveDataDir(DataDir);
 
   SetArrayLength(Lines, 6);
   Lines[0] := '{';
@@ -182,7 +252,7 @@ end;
 { The data folder, read back out of the conf this installer wrote. Parsed by hand
   rather than with a JSON library: the file shape is ours, one key per line, and
   the only escaping in it is a doubled backslash. }
-function ReadConfDataDir: String;
+function ReadConfValue(const Key: String): String;
 var
   Lines: TArrayOfString;
   Index, Colon: Integer;
@@ -194,15 +264,25 @@ begin
   for Index := 0 to GetArrayLength(Lines) - 1 do
   begin
     Line := Trim(Lines[Index]);
-    if Pos('"dataDir"', Line) = 0 then
+    if Pos('"' + Key + '"', Line) = 0 then
       Continue;
     Colon := Pos(':', Line);
     if Colon = 0 then
       Exit;
-    Line := Copy(Line, Colon + 1, Length(Line));
-    Line := Copy(Line, Pos('"', Line) + 1, Length(Line));
-    Result := Copy(Line, 1, Pos('"', Line) - 1);
-    StringChangeEx(Result, '\\', '\', True);
+    Line := Trim(Copy(Line, Colon + 1, Length(Line)));
+    { Strings are quoted; the port is a bare number. }
+    if Copy(Line, 1, 1) = '"' then
+    begin
+      Line := Copy(Line, 2, Length(Line));
+      Result := Copy(Line, 1, Pos('"', Line) - 1);
+      StringChangeEx(Result, '\\', '\', True);
+    end
+    else
+    begin
+      if Pos(',', Line) > 0 then
+        Line := Copy(Line, 1, Pos(',', Line) - 1);
+      Result := Trim(Line);
+    end;
     Exit;
   end;
 end;
@@ -214,18 +294,52 @@ begin
   Result := Length(Path) >= 4;
 end;
 
+{ Is a server already answering on the port the conf names? Asked through the
+  runtime the app was installed with: a socket and an exit code, no dependency. }
+function PortIsAnswering(const Port: String): Boolean;
+var
+  Code: Integer;
+  Params: String;
+begin
+  Result := False;
+  if Port = '' then
+    Exit;
+  Params := '-e "const n=require(''net''),s=n.connect(' + Port + ',''127.0.0.1'');'
+    + 's.setTimeout(1200,()=>{s.destroy();process.exit(1)});'
+    + 's.on(''connect'',()=>{s.destroy();process.exit(0)});'
+    + 's.on(''error'',()=>process.exit(1))"';
+  if Exec(ExpandConstant('{app}\runtime\node.exe'), Params, ExpandConstant('{app}'),
+    SW_HIDE, ewWaitUntilTerminated, Code) then
+    Result := Code = 0;
+end;
+
 { Asked before anything is removed, so the answer can still change the outcome. A
   custom form rather than a wizard page: Inno's uninstaller has no pages, and a
   message box has no place for a check box. }
 function InitializeUninstall: Boolean;
 var
   Form: TSetupForm;
-  Text: TNewStaticText;
+  Text, Note: TNewStaticText;
   Check: TNewCheckBox;
   Accept, Reject: TNewButton;
 begin
   Result := True;
-  DataDirAtUninstall := ReadConfDataDir;
+  DataDirAtUninstall := ReadConfValue('dataDir');
+  DataDirLooksOurs := LooksLikeSnowTestData(DataDirAtUninstall) or IsEmptyFolder(DataDirAtUninstall);
+
+  { A running server holds its database files open and keeps answering on its
+    port, so removing the program under it fails halfway. Say so first. }
+  if PortIsAnswering(ReadConfValue('port')) then
+  begin
+    if not UninstallSilent then
+      MsgBox('SnowTest is still running: something is answering on port '
+        + ReadConfValue('port') + ', the port its conf file names.' + #13#10#13#10
+        + 'Close the SnowTest window in the taskbar (or press Ctrl+C in it), then run the uninstaller again.',
+        mbError, MB_OK);
+    Result := False;
+    Exit;
+  end;
+
   { Silent uninstalls answer on the command line: unins000.exe /VERYSILENT /DELETE_DATA=1 }
   DeleteData := ExpandConstant('{param:DELETE_DATA|}') <> '';
   if UninstallSilent then
@@ -246,8 +360,10 @@ begin
     Text.WordWrap := True;
     Text.Caption := 'Remove SnowTest from this computer? The server, its shortcuts and the uninstaller go.';
 
+    { The box is only offered when the folder can be identified as ours. Pointed
+      somewhere else by a hand-edited conf, the folder is named but not offered. }
     Check := nil;
-    if DataDirAtUninstall <> '' then
+    if (DataDirAtUninstall <> '') and DataDirLooksOurs then
     begin
       Check := TNewCheckBox.Create(Form);
       Check.Parent := Form;
@@ -257,6 +373,18 @@ begin
       Check.Caption := 'Also delete my databases, in ' + DataDirAtUninstall;
       { Unticked: uninstalling a program is not a request to lose the data. }
       Check.Checked := False;
+    end
+    else if DataDirAtUninstall <> '' then
+    begin
+      Note := TNewStaticText.Create(Form);
+      Note.Parent := Form;
+      Note.Left := ScaleX(16);
+      Note.Top := ScaleY(72);
+      Note.Width := ScaleX(438);
+      Note.AutoSize := False;
+      Note.WordWrap := True;
+      Note.Caption := 'The folder named in SnowTest.conf (' + DataDirAtUninstall
+        + ') does not look like SnowTest''s data, so it will be left alone.';
     end;
 
     Accept := TNewButton.Create(Form);
@@ -291,8 +419,18 @@ begin
   if CurUninstallStep <> usPostUninstall then
     Exit;
 
+  { Checked again here, not just in the form: a silent uninstall never sees the
+    form, and a folder can change between the two. }
   if DeleteData and SafeToDelete(DataDirAtUninstall) then
   begin
+    if not (LooksLikeSnowTestData(DataDirAtUninstall) or IsEmptyFolder(DataDirAtUninstall)) then
+    begin
+      MsgBox('SnowTest did not delete ' + DataDirAtUninstall + ' because it does not look like a SnowTest data folder.'
+        + #13#10#13#10
+        + 'Nothing in it was touched. SnowTest only removes a folder holding its own files; delete this one by hand if you are sure it is safe.',
+        mbError, MB_OK);
+      Exit;
+    end;
     if DelTree(DataDirAtUninstall, True, True, True) then
       Exit;
     MsgBox('SnowTest could not remove ' + DataDirAtUninstall + '.' + #13#10#13#10
