@@ -60,19 +60,21 @@ cp LICENSE "$OUT/LICENSE"
 
 # node.exe and its licence, out of the pinned zip. Python is already on the
 # build machine and unzips selectively without the .cmd shims the full archive
-# carries for other tools.
+# carries for other tools. The binary is written as snowtest.exe: it is Node, and
+# Node does not care what its own executable is called, but the process it starts
+# is then recognisable in Task Manager and to the uninstaller.
 python - "$CACHE/$ZIP" "$OUT/runtime" "node-v$NODE_VERSION-win-x64" <<'PY'
 import sys, zipfile
 
 archive_path, into, prefix = sys.argv[1], sys.argv[2], sys.argv[3]
 with zipfile.ZipFile(archive_path) as archive:
-    for name in ("node.exe", "LICENSE"):
-        with archive.open(f"{prefix}/{name}") as source, open(f"{into}/{name}", "wb") as target:
+    for name, as_name in (("node.exe", "snowtest.exe"), ("LICENSE", "LICENSE")):
+        with archive.open(f"{prefix}/{name}") as source, open(f"{into}/{as_name}", "wb") as target:
             target.write(source.read())
-        print("  runtime/" + name)
+        print("  runtime/" + as_name)
 PY
 
-"$OUT/runtime/node.exe" --version
+"$OUT/runtime/snowtest.exe" --version
 
 find_iscc() {
     local candidate per_user=""

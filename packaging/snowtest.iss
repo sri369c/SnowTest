@@ -294,23 +294,65 @@ begin
   Result := Length(Path) >= 4;
 end;
 
-{ Is a server already answering on the port the conf names? Asked through the
-  runtime the app was installed with: a socket and an exit code, no dependency. }
-function PortIsAnswering(const Port: String): Boolean;
+{ Is the program holding this port SnowTest itself? A listening socket is not
+  enough: any other app can own that port, and refusing to uninstall because of
+  one would be wrong. The bundled runtime ships as snowtest.exe, a name nothing
+  else on the machine uses, so the owner of the port can be named rather than
+  guessed. netstat and tasklist are part of Windows; no WMI, which some machines
+  turn off. }
+function PortOwnerIsSnowTest(const Port: String): Boolean;
 var
+  Probe: String;
   Code: Integer;
-  Params: String;
+  Lines: TArrayOfString;
+  Index, Tail: Integer;
+  Line, Owner: String;
 begin
   Result := False;
   if Port = '' then
     Exit;
-  Params := '-e "const n=require(''net''),s=n.connect(' + Port + ',''127.0.0.1'');'
-    + 's.setTimeout(1200,()=>{s.destroy();process.exit(1)});'
-    + 's.on(''connect'',()=>{s.destroy();process.exit(0)});'
-    + 's.on(''error'',()=>process.exit(1))"';
-  if Exec(ExpandConstant('{app}\runtime\node.exe'), Params, ExpandConstant('{app}'),
+
+  Probe := ExpandConstant('{tmp}\snowtest-port.txt');
+  if not Exec(ExpandConstant('{cmd}'), '/c netstat -ano -p tcp > "' + Probe + '"', '',
     SW_HIDE, ewWaitUntilTerminated, Code) then
-    Result := Code = 0;
+    Exit;
+  if not LoadStringsFromFile(Probe, Lines) then
+  begin
+    DeleteFile(Probe);
+    Exit;
+  end;
+
+  { The PID is the last column of a LISTENING line. }
+  Owner := '';
+  for Index := 0 to GetArrayLength(Lines) - 1 do
+  begin
+    Line := Lines[Index];
+    if (Pos(':' + Port, Line) = 0) or (Pos('LISTENING', Line) = 0) then
+      Continue;
+    Tail := Length(Line);
+    while (Tail >= 1) and ((Line[Tail] < '0') or (Line[Tail] > '9')) do
+      Tail := Tail - 1;
+    while (Tail >= 1) and (Line[Tail] >= '0') and (Line[Tail] <= '9') do
+    begin
+      Owner := Line[Tail] + Owner;
+      Tail := Tail - 1;
+    end;
+    Break;
+  end;
+
+  if Owner <> '' then
+  begin
+    if Exec(ExpandConstant('{cmd}'),
+      '/c tasklist /FI "PID eq ' + Owner + '" /FO CSV /NH > "' + Probe + '"', '',
+      SW_HIDE, ewWaitUntilTerminated, Code) and LoadStringsFromFile(Probe, Lines) then
+    begin
+      for Index := 0 to GetArrayLength(Lines) - 1 do
+        if Pos('snowtest.exe', Lowercase(Lines[Index])) > 0 then
+          Result := True;
+    end;
+  end;
+
+  DeleteFile(Probe);
 end;
 
 { Asked before anything is removed, so the answer can still change the outcome. A
@@ -327,13 +369,13 @@ begin
   DataDirAtUninstall := ReadConfValue('dataDir');
   DataDirLooksOurs := LooksLikeSnowTestData(DataDirAtUninstall) or IsEmptyFolder(DataDirAtUninstall);
 
-  { A running server holds its database files open and keeps answering on its
-    port, so removing the program under it fails halfway. Say so first. }
-  if PortIsAnswering(ReadConfValue('port')) then
+  { A running server holds its database files open, so removing the program under
+    it fails halfway. Only our own process counts, not whatever else may be using
+    the port. }
+  if PortOwnerIsSnowTest(ReadConfValue('port')) then
   begin
     if not UninstallSilent then
-      MsgBox('SnowTest is still running: something is answering on port '
-        + ReadConfValue('port') + ', the port its conf file names.' + #13#10#13#10
+      MsgBox('SnowTest is still running on port ' + ReadConfValue('port') + '.' + #13#10#13#10
         + 'Close the SnowTest window in the taskbar (or press Ctrl+C in it), then run the uninstaller again.',
         mbError, MB_OK);
     Result := False;
