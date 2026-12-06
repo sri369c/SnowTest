@@ -132,38 +132,6 @@ def data_volume(args: argparse.Namespace) -> str:
     return f"{args.name}-data"
 
 
-def host_zone() -> str | None:
-    """The host's clock as a zone the container can use, or None for UTC.
-
-    The page shows times in the clock of the machine it runs on, so the
-    container has to share that clock: run in UTC, and a statement from this
-    evening lands on tomorrow's day. `TZ` in the environment wins; otherwise
-    the current offset is used, as an Etc/GMT name for a whole hour (whose sign
-    is the opposite of the offset) or a POSIX string for half an hour.
-    """
-    from datetime import datetime
-
-    override = os.environ.get("TZ")
-    if override:
-        return override
-    offset = datetime.now().astimezone().utcoffset()
-    if offset is None:
-        return None
-    minutes = int(offset.total_seconds() // 60)
-    if minutes == 0:
-        return "Etc/UTC"
-    west = minutes < 0
-    if minutes % 60 == 0:
-        # Etc/GMT names count west as a plus, which is the other way round
-        # from the offset itself: UTC-6 is Etc/GMT+6.
-        return f"Etc/GMT{'+' if west else '-'}{abs(minutes) // 60}"
-    hours, rest = divmod(abs(minutes), 60)
-    name = f"UTC{'-' if west else '+'}{hours:02d}{rest:02d}"
-    # POSIX counts west of Greenwich as positive too: +5:30 is `UTC+0530-5:30`.
-    offset = f"{hours}:{rest:02d}" if west else f"-{hours}:{rest:02d}"
-    return f"{name}{offset}"
-
-
 def run(
     cmd: list[str],
     *,
@@ -485,12 +453,6 @@ def create_container(engine: str, args: argparse.Namespace, stage: Path) -> None
     if args.persist:
         # Named volume: created on first use, kept by `down` and `redeploy`.
         cmd += ["-v", f"{data_volume(args)}:{DATA_MOUNT}", "-e", f"SNOWTEST_DATA_DIR={DATA_MOUNT}"]
-    # The page shows its times in the clock of the machine it runs on, so the
-    # container runs in the host's zone; a UTC container is a day ahead east of
-    # UTC before 08:00 and behind west of it after 18:00.
-    zone = host_zone()
-    if zone:
-        cmd += ["-e", f"TZ={zone}"]
     # Rootless podman: map the image's `node` user (uid/gid 1000) onto the
     # invoking user, so files written into the bind-mounted stage dir are ours.
     if engine == "podman" and args.userns in ("auto", "keep-id"):

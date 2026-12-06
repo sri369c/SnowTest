@@ -14,9 +14,6 @@ services:
       - "127.0.0.1:3030:3030"
     environment:
       SNOWTEST_PORT: "3030"
-      # `./setup.py up` passes the host's zone; compose cannot compute it, so
-      # set TZ here (e.g. TZ=America/Chicago) to see the page in your clock.
-      TZ: ${TZ:-Etc/UTC}
       # Remove to keep everything in memory (a restart is then a clean slate).
       SNOWTEST_DATA_DIR: /var/lib/snowtest/data
       # Forwarded from the host, because compose has no `--env` equivalent:
