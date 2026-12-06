@@ -270,8 +270,21 @@ describe('the day picker', () => {
     // is the cell the grid fills, so today cannot take its place.
     expect((html.match(/<td data-today>/g) ?? []).length).toBe(1);
     const marked = html.match(/<td data-today>(.*?)<\/td>/);
-    // Today is the page's own clock, the one the timings table prints.
-    expect(marked?.[1]).toContain(`>${new Date().getDate()}<`);
+    // A request without the `tz` cookie is a UTC page.
+    expect(marked?.[1]).toContain(`>${new Date().getUTCDate()}<`);
+  });
+
+  it('counts days in the clock the request carries', async () => {
+    // The page's script hands the browser's zone over in this cookie, so the
+    // day it tints is that clock's; otherwise a reader west of UTC in the
+    // evening is tinted tomorrow.
+    const zone = 'America/Chicago';
+    const html = await (await server.app.request('/', { headers: { Cookie: `tz=${zone}` } })).text();
+    const expected = Number(
+      new Intl.DateTimeFormat('en-US', { timeZone: zone, day: 'numeric' }).format(new Date()),
+    );
+    const marked = html.match(/<td data-today>(.*?)<\/td>/);
+    expect(marked?.[1]).toContain(`>${expected}<`);
   });
 
   it('offers only the days that hold statements', async () => {
@@ -280,7 +293,7 @@ describe('the day picker', () => {
     expect(html).toContain('?day=2026-11-20');
     // The 19th holds nothing, so it is a number rather than a link.
     expect(html).not.toContain('?day=2026-11-19');
-    expect(html).toContain("the server's clock");
+    expect(html).toContain('your clock');
   });
 
   it('pages only between the months that hold days', async () => {
@@ -314,8 +327,10 @@ describe('the day picker', () => {
     const html = await page('/?day=2026-11-20');
     expect(html).toContain('DAY_MARKER');
     expect(html).not.toContain('NOW_MARKER');
-    // The date lives in the chart's head now, instead of a chip under it.
-    expect(html).toContain('class="selectedday">Nov 20, 2026<');
+    // The date lives in the chart's head now, and the browser names it: the
+    // server hands over the day, the reader's locale prints it.
+    expect(html).toContain('class="selectedday" data-day="2026-11-20"');
+    expect(html).toContain('toLocaleDateString');
     // The head's count is the cell's count: the same day list feeds both.
     const head = html.match(/class="daycount">(\d+) statement/);
     // The date beside the count already names the day: no "that day" on top.

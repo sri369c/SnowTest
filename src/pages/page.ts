@@ -224,7 +224,7 @@ const STYLES = `
   .timings-filter { display: flex; align-items: center; gap: .5rem; margin: .6rem 0 .3rem; }
   .timings-filter label { font-size: .9rem; color: var(--muted); }
   /* Day picker: the days the timings table can be narrowed to, as a month grid,
-     in the server's own clock. A day nothing started on is a number, not a link. */
+     in the reader's clock. A day nothing started on is a number, not a link. */
   .daypicker { display: inline-block; border: 1px solid var(--border); border-radius: 10px;
                background: var(--surface); padding: .55rem .7rem .5rem; margin: .2rem 0 .9rem; }
   /* Arrow, month, arrow: centred together, so the pair reads as one control. */

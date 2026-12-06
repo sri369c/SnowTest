@@ -52,6 +52,7 @@ import { PACKAGE_VERSION } from './config/version.js';
 import { StatementRouter } from './sql/meta.js';
 import type { Outcome } from './sql/outcome.js';
 import { DataDir } from './engine/persist.js';
+import { dayIn, midnightIn, monthIn, readZone } from './timezone.js';
 import {
   SERVER_VERSION,
   driverErrorResponse,
@@ -383,22 +384,25 @@ export async function createServer(overrides: Partial<SnowtestConfig> = {}): Pro
     return c.text('Internal Server Error', 500);
   });
 
-  /** `YYYY-MM-DD` as a midnight in the page's own clock, or null when not a day. */
-  const readDay = (raw: string | undefined): Date | null => {
+  /** `YYYY-MM-DD` as a day in the page's clock, or null when it is not a day. */
+  const readDay = (raw: string | undefined): string | null => {
     if (!raw || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
     const [year, month, date] = raw.split('-').map(Number);
-    const day = new Date(year, month - 1, date);
-    if (day.getFullYear() !== year || day.getMonth() !== month - 1 || day.getDate() !== date) return null;
-    return day;
+    const day = new Date(Date.UTC(year, month - 1, date));
+    if (day.getUTCFullYear() !== year || day.getUTCMonth() !== month - 1 || day.getUTCDate() !== date) {
+      return null;
+    }
+    return raw;
   };
 
-  /** `YYYY-MM` as the first day of that month in the same clock, or null. */
-  const readMonth = (raw: string | undefined): Date | null => {
+  /** `YYYY-MM` as a month in the same clock, or null when it is not one. */
+  const readMonth = (raw: string | undefined): string | null => {
     if (!raw || !/^\d{4}-\d{2}$/.test(raw)) return null;
     const [year, month] = raw.split('-').map(Number);
-    const first = new Date(year, month - 1, 1);
-    if (first.getFullYear() !== year || first.getMonth() !== month - 1) return null;
-    return first;
+    if (month < 1 || month > 12) return null;
+    const first = new Date(Date.UTC(year, month - 1, 1));
+    if (first.getUTCMonth() !== month - 1) return null;
+    return raw;
   };
 
   /** `from`/`to` as instants: unparseable or inverted values are simply not a filter. */
@@ -447,6 +451,11 @@ export async function createServer(overrides: Partial<SnowtestConfig> = {}): Pro
 
     // Timings are a convenience: a history table that cannot be read must not
     // take the landing page down with it.
+    // The reader's clock, handed over in the `tz` cookie the page's script sets:
+    // the picker, the wash and the head are rendered in it, never in the
+    // server's own, which is UTC. A request without it is a UTC page.
+    const zone = readZone(c.req.header('cookie'));
+    const today = dayIn(zone, new Date());
     const range = readRange(c.req.query('from'), c.req.query('to'));
     const requestedDay = readDay(c.req.query('day'));
     const requestedMonth = readMonth(c.req.query('month'));
@@ -458,23 +467,22 @@ export async function createServer(overrides: Partial<SnowtestConfig> = {}): Pro
     let volume: HomeVolumeState | null = null;
     let filter: HomeFilterState | null = null;
     let days: HomeDayState[] = [];
-    let day: Date | null = null;
-    let month: Date | null = null;
+    let day: string | null = null;
+    let month: string | null = null;
     try {
       queryCount = await engine.queryHistoryCount({ onlyModels: fidelityOnly });
-      days = await engine.historyDays();
+      days = await engine.historyDays(zone);
       // A day nothing started on is not a day the picker offers, so it is not a
       // filter either: the URL says what the page shows, not what it was asked.
-      day = days.find((entry) => entry.day.getTime() === requestedDay?.getTime())?.day ?? null;
-      month = requestedMonth ?? day ?? new Date();
+      day = days.some((entry) => entry.day === requestedDay) ? requestedDay : null;
+      month = requestedMonth ?? monthIn(day ?? today);
       // The chart is always a day: the picked one, or today's when none is
       // picked, so its head names a date and the picker has one to stand on.
-      // Today is the page's own midnight, the clock the rows and the axis use:
-      // a UTC midnight is a day ahead of the clock every other part shows.
-      const now = new Date();
-      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
       const chartDay = day ?? today;
-      volume = await engine.queryVolume(24, new Date(chartDay.getTime() + 24 * 3_600_000 - 1));
+      volume = await engine.queryVolume(
+        24,
+        new Date(midnightIn(zone, chartDay).getTime() + 24 * 3_600_000 - 1),
+      );
       if (range) {
         queries = await engine.queryHistoryRange(range.from, range.to, RANGE_LIMIT, {
           onlyModels: fidelityOnly,
@@ -489,8 +497,8 @@ export async function createServer(overrides: Partial<SnowtestConfig> = {}): Pro
       } else {
         queries = day
           ? await engine.queryHistoryRange(
-              day,
-              new Date(day.getTime() + 24 * 3_600_000),
+              midnightIn(zone, day),
+              new Date(midnightIn(zone, day).getTime() + 24 * 3_600_000),
               RANGE_LIMIT,
               { onlyModels: fidelityOnly },
             )
@@ -541,6 +549,8 @@ export async function createServer(overrides: Partial<SnowtestConfig> = {}): Pro
         day,
         days,
         month,
+        zone,
+        today,
         filter,
         notice,
         sessions: sessions.all().map((session) => ({

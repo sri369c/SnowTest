@@ -13,6 +13,7 @@
  */
 
 import type { SnowtestConfig } from '../config/server-config.js';
+import { dayIn, monthIn } from '../timezone.js';
 import { LANDING_SURFACES } from './operations.js';
 import { escapeHtml, renderPage, renderTabs } from './page.js';
 
@@ -66,8 +67,8 @@ export interface HomeFilterState {
 
 /** One day the timings table can be narrowed to, and what it holds. */
 export interface HomeDayState {
-  /** Midnight of that day, in the page's clock. */
-  day: Date;
+  /** `YYYY-MM-DD`, in the page's clock. */
+  day: string;
   statements: number;
 }
 
@@ -87,11 +88,15 @@ export interface HomeState {
   /** Set when a bar was clicked, so the table shows that hour only. */
   filter?: HomeFilterState | null;
   /** Set when a day was picked, so the table and the chart show that day only. */
-  day?: Date | null;
+  day?: string | null;
   /** The days that hold statements, for the day picker. */
   days?: HomeDayState[];
-  /** The month the day picker is showing. */
-  month?: Date | null;
+  /** The month the day picker is showing, as `YYYY-MM`. */
+  month?: string | null;
+  /** The reader's clock, e.g. `America/Chicago`; UTC without the cookie. */
+  zone?: string;
+  /** `YYYY-MM-DD` today in that clock; worked out from `zone` when absent. */
+  today?: string;
   /** What a clear just did, carried across the reload that follows it. */
   notice?: { kind: 'timings' | 'reset' | 'seed'; text: string } | null;
 }
@@ -217,8 +222,32 @@ const TIMES_SCRIPT = `<script>
     return at.getFullYear() + '-' + pad(at.getMonth() + 1) + '-' + pad(at.getDate())
       + ' ' + pad(at.getHours()) + ':' + pad(at.getMinutes()) + ':' + pad(at.getSeconds()) + ' ' + zone;
   };
+  // A day or a month is selected on the server and named here, the way a stamp
+  // is: toLocaleDateString is the reader's locale, which the server is not
+  // handed and does not pretend to print.
+  const dayOf = (iso) => {
+    const [year, month, date] = iso.split('-').map(Number);
+    return new Date(year, month - 1, date)
+      .toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  };
+  const monthOf = (key) => {
+    const [year, month] = key.split('-').map(Number);
+    return new Date(year, month - 1, 1)
+      .toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  };
   const relabel = () => {
     for (const node of document.querySelectorAll('[data-at]')) node.textContent = fullOf(node.dataset.at);
+    for (const node of document.querySelectorAll('[data-day]')) node.textContent = dayOf(node.dataset.day);
+    for (const node of document.querySelectorAll('[data-month-at]')) node.textContent = monthOf(node.dataset.monthAt);
+    for (const node of document.querySelectorAll('[data-day-cell]')) {
+      node.title = node.dataset.count + ' statement(s) on ' + dayOf(node.dataset.dayCell);
+    }
+    for (const node of document.querySelectorAll('[data-month-title]')) {
+      const direction = (node.getAttribute('aria-label') ?? '').startsWith('Previous') ? 'Previous' : 'Next';
+      const label = direction + ' month with statements — ' + monthOf(node.dataset.monthTitle);
+      node.title = label;
+      node.setAttribute('aria-label', label);
+    }
     for (const node of document.querySelectorAll('[data-hour-at]')) node.textContent = hourOf(node.dataset.hourAt);
     for (const node of document.querySelectorAll('[data-span-from]')) {
       node.textContent = hourOf(node.dataset.spanFrom) + '–' + hourOf(node.dataset.spanTo);
@@ -231,6 +260,25 @@ const TIMES_SCRIPT = `<script>
   };
   window.snowtestRelabel = relabel;
   relabel();
+})();
+</script>`;
+
+// The page is rendered on the server, which runs in UTC and cannot know the
+// reader's clock. This hands it over in a `tz` cookie, once: the next load is
+// rendered in it, days and wash included. A browser that will not keep the cookie
+// reloads at most once per zone, so a blocked cookie cannot loop.
+const ZONE_SCRIPT = `<script>
+(() => {
+  let zone = 'UTC';
+  try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch {}
+  const cookie = /(?:^|;\\s*)tz=([^;]*)/.exec(document.cookie);
+  let sent = '';
+  try { sent = cookie ? decodeURIComponent(cookie[1]) : ''; } catch {}
+  if (sent === zone) return;
+  if (sessionStorage.getItem('snowtest-tz') === zone) return;
+  document.cookie = 'tz=' + encodeURIComponent(zone) + '; path=/; max-age=31536000; samesite=lax';
+  sessionStorage.setItem('snowtest-tz', zone);
+  location.reload();
 })();
 </script>`;
 
@@ -424,18 +472,15 @@ function formatHour(date: Date): string {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-/** `YYYY-MM-DD` in the page's own clock, for the picker's links and the filter. */
-function isoDay(day: Date): string {
-  return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
-}
-
 /** `Nov 20, 2026`: the chart head, the chip and a picker cell agree. */
-function formatDay(day: Date): string {
+function formatDay(day: string): string {
+  const [year, month, date] = day.split('-').map(Number);
   return new Intl.DateTimeFormat('en-US', {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
-  }).format(day);
+    timeZone: 'UTC',
+  }).format(new Date(Date.UTC(year, month - 1, date)));
 }
 
 const CHART = { width: 720, height: 105, left: 30, right: 8, top: 8, bottom: 22 } as const;
@@ -456,22 +501,26 @@ function renderVolumeChart(
    *  reader made, and clicking an hour is not a reason to undo it. */
   keep = '',
   /** The day the chart is anchored to when a day was picked; today otherwise. */
-  picked: Date | null = null,
+  picked: string | null = null,
   /** The day list the calendar cell counts from, so the head reads that same
    *  number: the picked day's count, or today's while today has a row there. */
   days: HomeDayState[] = [],
+  /** The reader's clock, the one the chart and its head are drawn in. */
+  zone = 'UTC',
 ): string {
   // The chart is a day, not a window: the picked one, or today's when none is
   // picked. The head names that date, so a line starting at midnight says so.
   const keepQuery = keep.replace(/^&/, '');
   const back = `/${keepQuery ? `?${keepQuery}` : ''}#timings`;
   const dayName = picked ? formatDay(picked) : 'Today';
+  // The picked day's name is the reader's, printed by the script; today needs no
+  // date at all, and a name for today would be the same word in every locale.
+  const dayLabel = picked ? `<span data-day="${picked}">${escapeHtml(dayName)}</span>` : dayName;
   // The head's count is the one the calendar cell shows, read from the same list:
   // two ways of summing one table cannot make them disagree. Today has no row
   // there until a statement has run, so it falls back to the chart's own sum.
-  const dayKey = (at: Date): number => new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
-  const shown = dayKey(picked ?? new Date());
-  const entry = days.find((day) => dayKey(day.day) === shown);
+  const shown = picked ?? dayIn(zone, new Date());
+  const entry = days.find((day) => day.day === shown);
   const dayStatements = entry ? entry.statements : volume.total;
   // The count sits in front of the calendar and the day it shows, so the line
   // reads as that day's count and not as a note after the title; the - was the
@@ -480,7 +529,7 @@ function renderVolumeChart(
   const dayCount = `${dayStatements} statement${dayStatements === 1 ? '' : 's'}${picked ? '' : ' today'}`;
   const head = `<div class="charthead">
     <span><strong>Statements per hour</strong></span>
-    <span class="muted chartlinks"><span class="daycount">${dayCount}</span><button type="button" class="calbutton" data-open="days-dialog" aria-haspopup="dialog" title="Pick a day from the calendar" aria-label="Pick a day from the calendar">${CALENDAR_ICON}</button><span class="selectedday">${escapeHtml(dayName)}</span>${picked ? `<a class="dayclear" href="${back}" title="Back to today" aria-label="Back to today">&times;</a>` : ''}</span>
+    <span class="muted chartlinks"><span class="daycount">${dayCount}</span><button type="button" class="calbutton" data-open="days-dialog" aria-haspopup="dialog" title="Pick a day from the calendar" aria-label="Pick a day from the calendar">${CALENDAR_ICON}</button><span class="selectedday"${picked ? ` data-day="${picked}"` : ''}>${escapeHtml(dayName)}</span>${picked ? `<a class="dayclear" href="${back}" title="Back to today" aria-label="Back to today">&times;</a>` : ''}</span>
   </div>`;
 
   // Nothing timed yet: a flat line at zero would look like a quiet day, not an
@@ -488,7 +537,7 @@ function renderVolumeChart(
   if (volume.total === 0) {
     return `<div class="card" id="timings-chart">
 ${head}
-<p class="muted">Nothing is timed for ${escapeHtml(dayName)} yet, so there is no line to draw. Run a statement and it appears.</p>
+<p class="muted">Nothing is timed for ${dayLabel} yet, so there is no line to draw. Run a statement and it appears.</p>
 </div>`;
   }
 
@@ -543,7 +592,7 @@ ${head}
 
   // The picked day rides every link, so clicking an hour inside a day narrows
   // the table without throwing the day away.
-  const stay = [keep.replace(/^&/, ''), picked ? `day=${isoDay(picked)}` : '']
+  const stay = [keep.replace(/^&/, ''), picked ? `day=${picked}` : '']
     .filter(Boolean)
     .join('&');
   const hrefFor = (extra: string): string => {
@@ -591,16 +640,17 @@ ${hits}
  * The day picker: one month of days, and only the days something started on
  * are links.
  *
- * Days follow the server's clock, the one the timings table prints, because the
- * list of days is counted in SQL and the server cannot be handed a reader's zone;
- * the hour labels follow the browser's zone, and the picker says so. Every link
- * is a plain GET, so the picker works with the script switched off.
+ * Days follow the reader's clock, handed over in the `tz` cookie the page's
+ * script sets, so the picker, the wash and the head cannot disagree with the
+ * table about which day a statement belongs to. Every link is a plain GET, so
+ * the picker works with the script switched off.
  */
 function renderDayPicker(
   days: HomeDayState[],
-  picked: Date | null,
-  month: Date,
+  picked: string | null,
+  month: string,
   keep = '',
+  zone = 'UTC',
 ): string {
   if (days.length === 0) {
     return `<dialog class="modal daysdialog" id="days-dialog" aria-labelledby="days-title">
@@ -610,51 +660,52 @@ function renderDayPicker(
 </dialog>`;
   }
 
-  const counts = new Map<number, number>();
-  for (const entry of days) counts.set(entry.day.getTime(), entry.statements);
+  const counts = new Map<string, number>();
+  for (const entry of days) counts.set(entry.day, entry.statements);
 
-  const first = new Date(month.getFullYear(), month.getMonth(), 1);
-  const daysInMonth = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-  const monthParam = (at: Date): string => `${at.getFullYear()}-${pad(at.getMonth() + 1)}`;
-  const monthLabel = (at: number | Date): string =>
-    new Intl.DateTimeFormat('en-US', {
+  const [year, monthNumber] = month.split('-').map(Number);
+  const first = new Date(Date.UTC(year, monthNumber - 1, 1));
+  const daysInMonth = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+  const monthLabel = (key: string): string => {
+    const [atYear, atMonth] = key.split('-').map(Number);
+    return new Intl.DateTimeFormat('en-US', {
       month: 'long',
       year: 'numeric',
-    }).format(new Date(at));
-  const name = monthLabel(first);
+      timeZone: 'UTC',
+    }).format(new Date(Date.UTC(atYear, atMonth - 1, 1)));
+  };
+  const name = monthLabel(month);
 
   // A month with no day in it is a dead stop, so an arrow goes to the nearest
   // month that holds one: with December and September in the list and nothing
   // in between, back from December lands on September, not on an empty grid.
-  const monthsHeld = [...new Set(days.map((entry) => monthStart(entry.day.getTime())))].sort(
-    (a, b) => a - b,
-  );
-  const previous = monthsHeld.filter((at) => at < first.getTime()).pop() ?? null;
-  const next = monthsHeld.find((at) => at > first.getTime()) ?? null;
+  const monthsHeld = [...new Set(days.map((entry) => monthIn(entry.day)))].sort();
+  const previous = monthsHeld.filter((key) => key < month).pop() ?? null;
+  const next = monthsHeld.find((key) => key > month) ?? null;
   // The arrow is drawn either way, one that cannot be followed dimmed: an arrow
   // that vanishes is a question, a dimmed one answers it. Its title names the
   // month it lands on, so a jump over a gap is not a surprise.
-  const arrow = (towards: number | null, label: string, glyph: string, why: string): string =>
+  const arrow = (towards: string | null, label: string, glyph: string, why: string): string =>
     towards === null
       ? `<span class="dayarrow off" title="${why}">${glyph}</span>`
-      : `<a class="dayarrow" href="/?month=${monthParam(new Date(towards))}${keep}#timings" aria-label="${label}" title="${label}">${glyph}</a>`;
+      : `<a class="dayarrow" data-month-title="${towards}" href="/?month=${towards}${keep}#timings" aria-label="${label}" title="${label}">${glyph}</a>`;
 
   // Today is tinted in the grid, so it can be found before it is picked. The
   // picked day is the one the grid fills, which keeps the two apart.
-  const today = isoDay(new Date());
+  const today = dayIn(zone, new Date());
   const cells: string[] = [];
-  for (let blank = 0; blank < first.getDay(); blank++) cells.push('<td></td>');
+  for (let blank = 0; blank < first.getUTCDay(); blank++) cells.push('<td></td>');
   for (let number = 1; number <= daysInMonth; number++) {
-    const at = new Date(first.getFullYear(), first.getMonth(), number);
-    const statements = counts.get(at.getTime());
-    const mark = isoDay(at) === today ? ' data-today' : '';
+    const key = `${month}-${pad(number)}`;
+    const statements = counts.get(key);
+    const mark = key === today ? ' data-today' : '';
     if (statements === undefined) {
       cells.push(`<td${mark}><span class="off" title="No statements">${number}</span></td>`);
       continue;
     }
-    const current = picked !== null && isoDay(picked) === isoDay(at) ? ' aria-current="date"' : '';
+    const current = picked === key ? ' aria-current="date"' : '';
     cells.push(
-      `<td${mark}><a href="/?day=${isoDay(at)}${keep}#timings"${current} title="${statements} statement(s) on ${formatDay(at)}">${number}</a></td>`,
+      `<td${mark}><a data-day-cell="${key}" data-count="${statements}" href="/?day=${key}${keep}#timings"${current} title="${statements} statement(s) on ${formatDay(key)}">${number}</a></td>`,
     );
   }
   while (cells.length % 7 !== 0) cells.push('<td></td>');
@@ -675,7 +726,7 @@ function renderDayPicker(
       '&lsaquo;',
       'No statements before this month',
     )}
-    <strong>${escapeHtml(name)}</strong>
+    <strong data-month-at="${month}">${escapeHtml(name)}</strong>
     ${arrow(
       next,
       next === null
@@ -689,16 +740,10 @@ function renderDayPicker(
     <tr>${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((day) => `<th scope="col">${day}</th>`).join('')}</tr>
 ${rows.join('\n')}
   </table>
-  <p class="muted">Only a day with statements can be picked. Days follow the server's clock, the one the timings table prints.</p>
+  <p class="muted">Only a day with statements can be picked. Days follow your clock, the one the timings table prints.</p>
   </div>
   <div class="modal-actions"><button type="button" class="refresh" data-close>Close</button></div>
 </dialog>`;
-}
-
-/** The first midnight of the month a day sits in, in the page's clock. */
-function monthStart(at: number | Date): number {
-  const day = new Date(at);
-  return new Date(day.getFullYear(), day.getMonth(), 1).getTime();
 }
 
 export function renderHome(
@@ -935,7 +980,9 @@ ${surfaceRows}
   // say both numbers whenever they differ.
   const days = state.days ?? [];
   const pickedDay = state.day ?? null;
-  const month = state.month ?? new Date();
+  const zone = state.zone ?? 'UTC';
+  const today = state.today ?? dayIn(zone, new Date());
+  const month = state.month ?? monthIn(pickedDay ?? today);
   const fidelityOnly = state.fidelityOnly ?? false;
   const filter = state.filter ?? null;
   const volume = state.volume ?? null;
@@ -968,7 +1015,7 @@ ${surfaceRows}
   // the hour keeps them: only the hour is dropped.
   const keepParams = [
     fidelityOnly ? 'fidelity=model' : '',
-    pickedDay ? `day=${isoDay(pickedDay)}` : '',
+    pickedDay ? `day=${pickedDay}` : '',
   ]
     .filter(Boolean)
     .join('&');
@@ -985,7 +1032,7 @@ ${surfaceRows}
   const rowsFilter = `<form class="timings-filter" id="timings-fidelity-form" method="get" action="/">
   ${filter ? `  <input type="hidden" name="from" value="${filter.from.toISOString()}">` : ''}
   ${filter ? `  <input type="hidden" name="to" value="${filter.to.toISOString()}">` : ''}
-  ${pickedDay ? `  <input type="hidden" name="day" value="${isoDay(pickedDay)}">` : ''}
+  ${pickedDay ? `  <input type="hidden" name="day" value="${pickedDay}">` : ''}
   <label for="timings-fidelity">Rows</label>
   <select id="timings-fidelity" name="fidelity">
     <option value=""${fidelityOnly ? '' : ' selected'}>All statements</option>
@@ -1017,8 +1064,8 @@ ${surfaceRows}
   Snowflake keeps it. It is a real table — query it from a client for anything
   older than this preview.
 </p>
-${renderDayPicker(days, pickedDay, month, fidelityOnly ? '&fidelity=model' : '')}
-${volume ? renderVolumeChart(volume, filter, fidelityOnly ? '&fidelity=model' : '', pickedDay, days) : ''}
+${renderDayPicker(days, pickedDay, month, fidelityOnly ? '&fidelity=model' : '', zone)}
+${volume ? renderVolumeChart(volume, filter, fidelityOnly ? '&fidelity=model' : '', pickedDay, days, zone) : ''}
 ${fidelityOnly ? '<p class="muted">The chart and its count cover every statement; only the table below is narrowed.</p>' : ''}
 ${chip}
 ${rowsFilter}
@@ -1098,6 +1145,7 @@ ${renderTabs(
 ${REFRESH_SCRIPT}
 ${CHART_SCRIPT}
 ${TIMES_SCRIPT}
+${ZONE_SCRIPT}
 ${CLEAR_SCRIPT}`;
 
   return renderPage({ title: 'snowtest — Snowflake-compatible stub server', body, version, nav: 'home' });
