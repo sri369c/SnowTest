@@ -569,13 +569,13 @@ export async function createServer(overrides: Partial<SnowtestConfig> = {}): Pro
 
   // Flags and environment rendered from the same option table the CLI prints in
   // `--help`; `/usage` is the old address and redirects so bookmarks keep working.
-app.get('/configuration', (c) => c.html(renderConfiguration(SERVER_VERSION)));
+  app.get('/configuration', (c) => c.html(renderConfiguration(SERVER_VERSION, config)));
   app.get('/usage', (c) => c.redirect('/configuration', 301));
 
   // The settings a reader can change while the server runs. Its own page, because
   // a control is not a reference table and the nav is where it gets looked for.
   app.get('/settings', (c) => c.html(renderSettings(SERVER_VERSION, fidelity.state)));
-  app.get('/troubleshooting', (c) => c.html(renderTroubleshooting(SERVER_VERSION)));
+  app.get('/troubleshooting', (c) => c.html(renderTroubleshooting(SERVER_VERSION, config)));
 
   app.get('/self-test', (c) => c.html(renderSelfTest(SERVER_VERSION)));
 

@@ -787,6 +787,13 @@ export function renderHome(
   const storageLine = config.dataDir
     ? `DuckDB files under <code>${escapeHtml(config.dataDir)}</code> — data survives a restart`
     : 'in memory — a restart is a clean slate';
+  // A portable install keeps its data in the folder its conf names, so the
+  // container advice about SNOWTEST_DATA_DIR would be answering a question
+  // nobody on this machine asked.
+  const storageBullet =
+    config.portable !== null
+      ? `Data lives in <code>${escapeHtml(config.dataDir ?? 'the folder the conf file names')}</code>, as <code>SnowTest.conf</code> says — one folder to back up, copy or move.`
+      : 'Data lives in memory unless <code>SNOWTEST_DATA_DIR</code> is set (<code>setup.py</code> and <code>compose.yaml</code> set it).';
 
   const objectCount = state.databases.reduce(
     (total, db) =>
@@ -850,7 +857,7 @@ export function renderHome(
 <ul>
   <li>Nothing here authenticates or authorises unless you configure a public key.</li>
   <li>Never expose it publicly or point real credentials at it.</li>
-  <li>Data lives in memory unless <code>SNOWTEST_DATA_DIR</code> is set (<code>setup.py</code> and <code>compose.yaml</code> set it).</li>
+  <li>${storageBullet}</li>
 </ul>`;
 
   // `live-body` is swapped in place by the refresh button; keep the id on the server-rendered copy.
@@ -901,7 +908,7 @@ normal way to reach this too. Add these keys to any dbt-snowflake profile:</p>
       warehouse: ${warehouse}
       role: SYSADMIN
       threads: 4
-      host: localhost      # "snowtest" from another container
+      host: localhost${config.portable !== null ? '' : '      # "snowtest" from another container'}
       port: ${port}
       protocol: http</code></pre>
 <p>Generated keys are only verified when the server was started with a public key
