@@ -258,10 +258,11 @@ describe('the day picker', () => {
     // The arrows stay plain links for the script-off path, and the page carries
     // the swap that keeps the dialog open when the script is on.
     expect(html).toContain('#days-dialog .daypicker');
-    expect(html).toContain("closest('.dayarrow[href]')");
+    expect(html).toContain("closest('#days-dialog .dayarrow[href]')");
     // Closing without picking puts the shown day's month back, so a look at
-    // another month is not remembered as a choice the next open repeats.
-    expect(html).toContain("daysDialog.addEventListener('toggle'");
+    // another month is not remembered as a choice the next open repeats. The
+    // listener is on the document, so a refresh that swaps the body keeps it.
+    expect(html).toContain("document.addEventListener(\n    'toggle',");
   });
 
   it('tints today in the grid, and only today', async () => {
@@ -285,6 +286,58 @@ describe('the day picker', () => {
     );
     const marked = html.match(/<td data-today>(.*?)<\/td>/);
     expect(marked?.[1]).toContain(`>${expected}<`);
+  });
+
+  it('opens the calendar after a refresh swaps the timings body', async () => {
+    const html = await page('/');
+    // A refresh replaces `timings-body`, so the calendar button inside it is a
+    // new element: the page hears every open, close and arrow from the document
+    // rather than binding to the elements a swap removes.
+    expect(html).toContain("closest('[data-open]')");
+    expect(html).toContain("closest('#days-dialog .dayarrow[href]')");
+    expect(html).toContain("closest('.modal [data-close]')");
+    expect(html).toContain("document.addEventListener(\n    'toggle',");
+    expect(html).not.toContain("button.addEventListener('click', () => dialog.showModal())");
+  });
+
+  it('ignores a day that holds nothing, and a day that is not one', async () => {
+    // A day the picker cannot offer is not a filter: the page falls back to
+    // today rather than showing a day it cannot name.
+    for (const day of ['2026-11-19', '2026-02-30', '2026-13-01', '2026-1-5', 'yesterday']) {
+      const html = await page(`/?day=${day}`);
+      expect(html, day).toContain('class="selectedday">Today<');
+    }
+  });
+
+  it('ignores a month that is not one', async () => {
+    for (const month of ['2026-13', '2026-00', '2026', 'december']) {
+      const html = await page(`/?month=${month}`);
+      expect(html, month).toContain('class="selectedday">Today<');
+      expect(html, month).toContain('class="daypicker"');
+    }
+  });
+
+  it('narrows to the day in the clock the cookie carries', async () => {
+    // An evening in Chicago is already the next day in UTC: that day's number
+    // holds the statement in the page's clock and does not in the server's.
+    await server.engine.queryOnAdmin(
+      `WITH n AS (SELECT nextval('SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY_SEQ') AS v)
+       INSERT INTO SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY
+         (query_id, query_text, database_name, schema_name, query_type, session_id,
+          user_name, role_name, warehouse_name, warehouse_size, execution_status,
+          error_code, error_message, start_time, end_time, total_elapsed_time, rows_produced)
+       SELECT v, 'SELECT 9002 AS LATE_MARKER', 'SNOWTEST', 'PUBLIC', 'SELECT', 1,
+              'T', 'SYSADMIN', 'SNOWTEST_WH', 'XSMALL', 'SUCCESS',
+              NULL, NULL, TIMESTAMP '2026-11-21 02:00:00', TIMESTAMP '2026-11-21 02:00:01',
+              1, 1
+       FROM n`,
+    );
+    const chicago = await (
+      await server.app.request('/?day=2026-11-20', { headers: { Cookie: 'tz=America/Chicago' } })
+    ).text();
+    expect(chicago).toContain('LATE_MARKER');
+    const utc = await page('/?day=2026-11-20');
+    expect(utc).not.toContain('LATE_MARKER');
   });
 
   it('offers only the days that hold statements', async () => {

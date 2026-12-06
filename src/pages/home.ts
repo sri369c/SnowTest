@@ -308,30 +308,57 @@ const CLEAR_SCRIPT = `<script>
     allDialog.showModal();
     word.focus();
   });
-  // A dialog is opened by the control naming it, so a second control is a second
-  // line here rather than another listener beside the Clear Data buttons.
-  for (const button of document.querySelectorAll('[data-open]')) {
-    const dialog = document.getElementById(button.dataset.open);
-    if (dialog) button.addEventListener('click', () => dialog.showModal());
-  }
-  for (const button of document.querySelectorAll('.modal [data-close]')) {
-    button.addEventListener('click', () => button.closest('dialog').close());
-  }
-  // The month arrows are links, so they page with the script off. With it on the
-  // month is fetched and swapped in place: the dialog stays open, and the chart
-  // and table behind it are not reloaded under the pointer.
-  const daysDialog = document.getElementById('days-dialog');
-  if (daysDialog) {
-    // The month is a look inside the dialog, not a state the page keeps: paging
-    // to a month and closing without picking a day leaves nothing behind, so the
-    // next open starts from the month of the day the page shows. That markup is
-    // the one this load rendered, before any arrow touched it.
-    const opening = daysDialog.querySelector('.daypicker')?.outerHTML ?? '';
-    // Toggle rather than close: the same thing for a dialog that opened and
-    // closed, and it is the one this page is sure to receive.
-    daysDialog.addEventListener('toggle', () => {
-      if (daysDialog.open) return;
-      const current = daysDialog.querySelector('.daypicker');
+  // A dialog is opened by the control naming it, and a refresh swaps the
+  // timings body that holds the calendar button, so the page listens from the
+  // document: the button in the fresh copy opens the dialog with nothing bound
+  // to it, and a handler outlives the swap that removed its element.
+  // The month is a look inside the dialog, not a state the page keeps: paging to
+  // a month and closing without picking a day leaves nothing behind, so the next
+  // open starts from the month of the day the page shows. That markup is the one
+  // this load rendered, before any arrow touched it.
+  const daysAtLoad = document.getElementById('days-dialog');
+  const opening = daysAtLoad?.querySelector('.daypicker')?.outerHTML ?? '';
+  document.addEventListener('click', async (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const opener = target.closest('[data-open]');
+    if (opener) {
+      const dialog = document.getElementById(opener.dataset.open);
+      if (dialog) dialog.showModal();
+      return;
+    }
+    const closer = target.closest('.modal [data-close]');
+    if (closer) {
+      closer.closest('dialog')?.close();
+      return;
+    }
+    // The month arrows are links, so they page with the script off. With it on
+    // the month is fetched and swapped in place: the dialog stays open, and the
+    // chart and table behind it are not reloaded under the pointer.
+    const arrow = target.closest('#days-dialog .dayarrow[href]');
+    if (!arrow) return;
+    event.preventDefault();
+    const html = await (await fetch(arrow.href)).text();
+    const next = new DOMParser()
+      .parseFromString(html, 'text/html')
+      .querySelector('#days-dialog .daypicker');
+    const current = document.querySelector('#days-dialog .daypicker');
+    if (!next || !current) return;
+    current.replaceWith(next);
+    history.replaceState(null, '', arrow.getAttribute('href'));
+    next.querySelector('.dayarrow[href]')?.focus();
+  });
+  // Toggle rather than close: the same thing for a dialog that opened and
+  // closed, and it is the one this page is sure to receive. It does not bubble,
+  // but the capture phase reaches it on the way down, so one listener hears the
+  // dialog a refresh swapped in as well as the one this load rendered.
+  document.addEventListener(
+    'toggle',
+    (event) => {
+      const dialog = event.target;
+      if (!(dialog instanceof HTMLDialogElement) || dialog.id !== 'days-dialog') return;
+      if (dialog.open) return;
+      const current = dialog.querySelector('.daypicker');
       if (opening && current && current.outerHTML !== opening) current.outerHTML = opening;
       // The bar names the day the page shows, so the month that was only looked
       // at is dropped from it along with the grid above.
@@ -340,22 +367,9 @@ const CLEAR_SCRIPT = `<script>
       query.delete('month');
       const search = query.toString();
       history.replaceState(null, '', location.pathname + (search ? '?' + search : '') + location.hash);
-    });
-    daysDialog.addEventListener('click', async (event) => {
-      const arrow = event.target.closest('.dayarrow[href]');
-      if (!arrow) return;
-      event.preventDefault();
-      const html = await (await fetch(arrow.href)).text();
-      const next = new DOMParser()
-        .parseFromString(html, 'text/html')
-        .querySelector('#days-dialog .daypicker');
-      const current = daysDialog.querySelector('.daypicker');
-      if (!next || !current) return;
-      current.replaceWith(next);
-      history.replaceState(null, '', arrow.getAttribute('href'));
-      next.querySelector('.dayarrow[href]')?.focus();
-    });
-  }
+    },
+    true,
+  );
   // A confirmation is for the click that caused it, not for every refresh after.
   // The flag lives in the URL so it survives the redirect, and is dropped as soon
   // as the page renders: the banner stays on screen, a reload no longer shows it.
