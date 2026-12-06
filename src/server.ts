@@ -301,7 +301,12 @@ export async function createServer(overrides: Partial<SnowtestConfig> = {}): Pro
     }
   >();
   const sessions = new SessionRegistry();
-  const router = new StatementRouter(engine, catalog, new StageStore(), dataDir, (database) => {
+  const router = new StatementRouter(
+    engine,
+    catalog,
+    new StageStore(config.stageRoot ?? undefined),
+    dataDir,
+    (database) => {
     // Dropping a database invalidates every session's context, not just the caller's.
     for (const session of sessions.all()) {
       if (session.database === database) {

@@ -31,6 +31,14 @@ tests/dbt/.user.yml
 # Tooling metadata, never shipped.
 /.freebuff/
 
+# Workshop: icon previews, throwaway generators, anything being tried out.
+# What ships lives in packaging/; this is the bench it was made on.
+/scratch/
+
+# Built portable releases: the staged app folder and its setup.exe. These are
+# uploaded to a release by hand, so nothing here belongs in git.
+/release/
+
 # Created by podman machine operations under Git Bash on Windows. A file
 # named NUL cannot be checked out on Windows, so it must never be tracked.
 NUL

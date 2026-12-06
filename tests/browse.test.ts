@@ -28,6 +28,8 @@ const config: SnowtestConfig = {
   roles: ['SYSADMIN'],
   verbose: false,
   dataDir: null,
+  stageRoot: null,
+  portable: null,
   clock: null,
   fidelity: 'report',
   fidelityPinned: false,
