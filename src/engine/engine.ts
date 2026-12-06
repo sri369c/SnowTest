@@ -20,6 +20,8 @@ import { join } from 'node:path';
 
 import { DuckDBInstance, type DuckDBConnection } from '@duckdb/node-api';
 
+import { dayIn } from '../timezone.js';
+
 import { toSqlLiteral } from '../sql/dialect.js';
 import { mapEngineError, sessionExpired } from '../sql/errors.js';
 import type { DataDir } from './persist.js';
@@ -362,17 +364,27 @@ export class Engine {
   /**
    * The days that hold at least one statement, for the day picker.
    *
-   * Days are UTC, the clock `queryVolume` buckets in, and a day with nothing in
-   * it is left out rather than sent back as a zero: the list exists to say which
+   * Days are counted in `zone`, the reader's clock, and a day with nothing in it
+   * is left out rather than sent back as a zero: the list exists to say which
    * days can be picked, so a day that cannot be picked has no place in it.
    */
-  async historyDays(): Promise<Array<{ day: Date; statements: number }>> {
+  async historyDays(zone: string): Promise<Array<{ day: string; statements: number }>> {
     const rows = await this.queryOnAdmin(
-      `SELECT CAST(epoch_ms(date_trunc('day', start_time)) AS BIGINT) AS day, count(*)
+      `SELECT CAST(epoch_ms(date_trunc('hour', start_time)) AS BIGINT) AS hour, count(*)
        FROM ${HISTORY_DATABASE}.${HISTORY_SCHEMA}.${HISTORY_TABLE}
        GROUP BY 1 ORDER BY 1`,
     );
-    return rows.map((row) => ({ day: new Date(Number(row[0])), statements: Number(row[1] ?? 0) }));
+    // The hours are counted in SQL and folded into days here, in the clock the
+    // page prints: SQL cannot be handed a reader's zone, and a day counted in
+    // the stored UTC clock puts a statement from this evening on tomorrow's cell.
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      const day = dayIn(zone, new Date(Number(row[0])));
+      counts.set(day, (counts.get(day) ?? 0) + Number(row[1] ?? 0));
+    }
+    return [...counts.entries()]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([day, statements]) => ({ day, statements }));
   }
 
   /** How many statements the table holds, for the Clear Data tab. */
