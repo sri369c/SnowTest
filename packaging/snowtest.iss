@@ -10,9 +10,10 @@
 ; its production dependencies. This script only wraps it, asks three questions
 ; and writes the answers into SnowTest.conf.
 ;
-; Building by hand means passing the version:
+; Building by hand means passing the version - the script holds none of its
+; own, so there is one number to bump instead of two:
 ;
-;   ISCC.exe /DAppVersion=6.0.0 packaging\snowtest.iss
+;   ISCC.exe /DAppVersion=<version> packaging\snowtest.iss
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -78,16 +79,19 @@ Filename: "{app}\SnowTest.cmd"; Description: "Start SnowTest"; Flags: nowait pos
 var
   DataDirPage: TInputDirWizardPage;
   PortPage: TInputQueryWizardPage;
+  { What the field held before anyone touched it, so "untouched" is knowable. }
+  InitialDataDir: String;
 
 procedure InitializeWizard;
 begin
   DataDirPage := CreateInputDirPage(wpSelectDir,
     'Data folder',
     'Where should SnowTest keep its databases?',
-    'SnowTest writes its DuckDB files and stage files here. Point it at a folder that already holds them to carry on where the last install left off, or leave the default to start empty.',
+    'This follows the program folder unless you choose another one. Point it at a folder that already holds databases to carry on where the last install left off.',
     False, '');
   DataDirPage.Add('Data folder:');
-  DataDirPage.Values[0] := ExpandConstant('{localappdata}\{#AppName}\data');
+  InitialDataDir := ExpandConstant('{localappdata}\{#AppName}\data');
+  DataDirPage.Values[0] := InitialDataDir;
 
   PortPage := CreateInputQueryPage(DataDirPage.ID,
     'Port',
@@ -121,6 +125,18 @@ begin
   end;
 end;
 
+{ The data folder follows the program folder. Filled in when the page is shown
+  rather than when the wizard is built, so it sees the folder just chosen; a
+  path typed or browsed is left alone, and going back to pick another program
+  folder re-derives it. }
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID <> DataDirPage.ID then
+    Exit;
+  if (DataDirPage.Values[0] = '') or (DataDirPage.Values[0] = InitialDataDir) then
+    DataDirPage.Values[0] := ExpandConstant('{app}\data');
+end;
+
 { Backslashes are the only character that needs escaping in a Windows path
   inside JSON, and doubling them is all there is to it. }
 function JsonPath(Path: String): String;
@@ -143,6 +159,9 @@ begin
 
   Conf := ExpandConstant('{app}\{#ConfName}');
   DataDir := Trim(DataDirPage.Values[0]);
+  { A silent install never shows the page, so the untouched default arrives here. }
+  if (DataDir = '') or (DataDir = InitialDataDir) then
+    DataDir := ExpandConstant('{app}\data');
 
   SetArrayLength(Lines, 6);
   Lines[0] := '{';
