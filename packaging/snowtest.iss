@@ -81,6 +81,10 @@ var
   PortPage: TInputQueryWizardPage;
   { What the field held before anyone touched it, so "untouched" is knowable. }
   InitialDataDir: String;
+  { The uninstaller reads the data folder out of the conf before the files go,
+    because the conf is one of the files that goes. }
+  DataDirAtUninstall: String;
+  DeleteData: Boolean;
 
 procedure InitializeWizard;
 begin
@@ -175,16 +179,136 @@ begin
     MsgBox('SnowTest could not write ' + Conf + '. Set port, dataDir and stageRoot in that file by hand before starting it.', mbError, MB_OK);
 end;
 
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+{ The data folder, read back out of the conf this installer wrote. Parsed by hand
+  rather than with a JSON library: the file shape is ours, one key per line, and
+  the only escaping in it is a doubled backslash. }
+function ReadConfDataDir: String;
+var
+  Lines: TArrayOfString;
+  Index, Colon: Integer;
+  Line: String;
 begin
-  if CurUninstallStep <> usUninstall then
+  Result := '';
+  if not LoadStringsFromFile(ExpandConstant('{app}\{#ConfName}'), Lines) then
     Exit;
+  for Index := 0 to GetArrayLength(Lines) - 1 do
+  begin
+    Line := Trim(Lines[Index]);
+    if Pos('"dataDir"', Line) = 0 then
+      Continue;
+    Colon := Pos(':', Line);
+    if Colon = 0 then
+      Exit;
+    Line := Copy(Line, Colon + 1, Length(Line));
+    Line := Copy(Line, Pos('"', Line) + 1, Length(Line));
+    Result := Copy(Line, 1, Pos('"', Line) - 1);
+    StringChangeEx(Result, '\\', '\', True);
+    Exit;
+  end;
+end;
+
+{ Never hand DelTree a root or a fragment: four characters is the shortest real
+  folder this can name (C:\x), and anything shorter is a mistake worth refusing. }
+function SafeToDelete(const Path: String): Boolean;
+begin
+  Result := Length(Path) >= 4;
+end;
+
+{ Asked before anything is removed, so the answer can still change the outcome. A
+  custom form rather than a wizard page: Inno's uninstaller has no pages, and a
+  message box has no place for a check box. }
+function InitializeUninstall: Boolean;
+var
+  Form: TSetupForm;
+  Text: TNewStaticText;
+  Check: TNewCheckBox;
+  Accept, Reject: TNewButton;
+begin
+  Result := True;
+  DataDirAtUninstall := ReadConfDataDir;
+  { Silent uninstalls answer on the command line: unins000.exe /VERYSILENT /DELETE_DATA=1 }
+  DeleteData := ExpandConstant('{param:DELETE_DATA|}') <> '';
   if UninstallSilent then
     Exit;
-  { The data folder is never removed: this uninstaller only takes away what it
-    installed, and the databases were not part of that. }
-  MsgBox('Uninstalling removes the program and leaves your databases where they are.'
-    + #13#10#13#10
-    + 'They live in the data folder you chose during the install. Delete that folder by hand if you want them gone.',
+
+  { Width and height are given in pixels and scaled by Inno itself (6.6+). }
+  Form := CreateCustomForm(470, 210, False, False);
+  try
+    Form.Caption := 'Uninstall SnowTest';
+    Form.Position := poScreenCenter;
+
+    Text := TNewStaticText.Create(Form);
+    Text.Parent := Form;
+    Text.Left := ScaleX(16);
+    Text.Top := ScaleY(16);
+    Text.Width := ScaleX(438);
+    Text.AutoSize := False;
+    Text.WordWrap := True;
+    Text.Caption := 'Remove SnowTest from this computer? The server, its shortcuts and the uninstaller go.';
+
+    Check := nil;
+    if DataDirAtUninstall <> '' then
+    begin
+      Check := TNewCheckBox.Create(Form);
+      Check.Parent := Form;
+      Check.Left := ScaleX(16);
+      Check.Top := ScaleY(76);
+      Check.Width := ScaleX(438);
+      Check.Caption := 'Also delete my databases, in ' + DataDirAtUninstall;
+      { Unticked: uninstalling a program is not a request to lose the data. }
+      Check.Checked := False;
+    end;
+
+    Accept := TNewButton.Create(Form);
+    Accept.Parent := Form;
+    Accept.Caption := 'Uninstall';
+    Accept.ModalResult := mrOk;
+    Accept.Width := ScaleX(96);
+    Accept.Left := Form.ClientWidth - ScaleX(214);
+    Accept.Top := Form.ClientHeight - ScaleY(42);
+
+    Reject := TNewButton.Create(Form);
+    Reject.Parent := Form;
+    Reject.Caption := 'Cancel';
+    Reject.ModalResult := mrCancel;
+    Reject.Width := ScaleX(96);
+    Reject.Left := Form.ClientWidth - ScaleX(110);
+    Reject.Top := Form.ClientHeight - ScaleY(42);
+
+    if Form.ShowModal <> mrOk then
+    begin
+      Result := False;
+      Exit;
+    end;
+    DeleteData := Assigned(Check) and Check.Checked;
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep <> usPostUninstall then
+    Exit;
+
+  if DeleteData and SafeToDelete(DataDirAtUninstall) then
+  begin
+    if DelTree(DataDirAtUninstall, True, True, True) then
+      Exit;
+    MsgBox('SnowTest could not remove ' + DataDirAtUninstall + '.' + #13#10#13#10
+      + 'Delete that folder by hand if you want it gone.', mbError, MB_OK);
+    Exit;
+  end;
+
+  if UninstallSilent then
+    Exit;
+  if DataDirAtUninstall = '' then
+  begin
+    MsgBox('The program and its shortcuts are gone. The folder holding its databases was left alone.', mbInformation, MB_OK);
+    Exit;
+  end;
+  MsgBox('The program and its shortcuts are gone. Your databases are still in:'
+    + #13#10#13#10 + DataDirAtUninstall + #13#10#13#10
+    + 'Delete that folder by hand if you want them gone.',
     mbInformation, MB_OK);
 end;
